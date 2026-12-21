@@ -5,6 +5,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:sync"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -30,6 +31,12 @@ App :: struct {
 	start_proc:   os.Process,
 	job:          ^Job, // EasyEffects command in progress
 	activated_at: f64, // when the last load succeeded, to highlight the result
+	effects:      [Kind]map[string]Preset_Effects, // read on demand from the preset files; cleared on Refresh
+}
+
+Preset_Effects :: struct {
+	list: []Effect,
+	ok:   bool, // false: the file couldn't be read or parsed
 }
 
 // What the user asked for this frame. The view and the keyboard produce these; update applies them.
@@ -62,9 +69,11 @@ app_init :: proc(app: ^App, poller: ^Poller) {
 	reload_presets(app)
 	apply_engine(app, read_engine_state()) // once, so the first frame is already right
 	app.selected = max(index_of(app.presets[app.kind], app.active[app.kind]), 0)
+	load_selected_effects(app)
 }
 
 update :: proc(app: ^App, action: Action) {
+	defer load_selected_effects(app) // the selection or the files may have changed
 	switch a in action {
 	case Switch_Kind:
 		if a.kind == app.kind do return
@@ -121,9 +130,39 @@ set_status :: proc(app: ^App, is_error: bool, format: string, args: ..any) {
 	app.status_time = app.now
 }
 
+// Effects of the selected preset, from the cache or its file (a small local read, fine on the UI thread).
+selected_effects :: proc(app: App) -> (Preset_Effects, bool) {
+	presets := app.presets[app.kind]
+	if len(presets) == 0 do return {}, false
+	return app.effects[app.kind][presets[app.selected]]
+}
+
+@(private = "file")
+load_selected_effects :: proc(app: ^App) {
+	presets := app.presets[app.kind]
+	if len(presets) == 0 do return
+	name := presets[app.selected]
+	if name in app.effects[app.kind] do return
+	list, ok := preset_effects(app.kind, name)
+	app.effects[app.kind][strings.clone(name)] = {list, ok}
+}
+
+// Frees the effects cache; it fills again on demand.
+clear_effects :: proc(app: ^App) {
+	for kind in Kind {
+		for name, e in app.effects[kind] {
+			delete(name)
+			effects_destroy(e.list)
+		}
+		clear(&app.effects[kind])
+	}
+}
+
 @(private = "file")
 reload_presets :: proc(app: ^App) {
+	clear_effects(app)
 	for kind in Kind {
+
 		for s in app.presets[kind] do delete(s)
 		delete(app.presets[kind])
 

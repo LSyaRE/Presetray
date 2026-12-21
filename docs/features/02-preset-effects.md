@@ -49,3 +49,12 @@ Check the 560×400 minimum: the row must wrap or truncate, never overlap.
 ## Done when
 
 Moving through presets with Up/Down updates the chips instantly, for output and input presets.
+
+## Status
+
+Built on 2026-12-21: `preset_effects`/`parse_preset_effects` in `easyeffects.odin` (`core:encoding/json`);
+a per-kind cache in `App`, filled after each `update` for the selected preset and cleared on Refresh;
+`draw_effects` in `view.odin` shows one line of chips with "+N" for the rest (no wrapping, so the
+layout keeps its height); `chip` widget in `ui.odin`; `effect_label` in `i18n.odin` with English and
+Spanish names for EasyEffects 8's effect ids, unknown ids shown as written. Tests cover parsing
+(order, disabled effects, wrong kind, malformed JSON) and labels. Checked in the app on 2026-12-21.

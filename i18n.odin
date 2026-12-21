@@ -54,6 +54,9 @@ Msg :: enum {
 	Effects_Off,
 	Effects_Off_Note,
 	Effects_Failed,
+	Effects_Label,
+	No_Effects,
+	Effects_Unreadable,
 	Refreshed,
 	Language_Saved,
 	Language_Save_Failed,
@@ -95,6 +98,9 @@ MESSAGES := [Lang][Msg]string {
 		.Effects_Off          = "Effects off",
 		.Effects_Off_Note     = "effects off",
 		.Effects_Failed       = "EasyEffects couldn't switch the effects.",
+		.Effects_Label        = "Effects",
+		.No_Effects           = "No effects",
+		.Effects_Unreadable   = "Couldn't read this preset",
 		.Refreshed            = "Preset list refreshed.",
 		.Language_Saved       = "Language saved.",
 		.Language_Save_Failed = "Couldn't save the language: %v",
@@ -133,6 +139,9 @@ MESSAGES := [Lang][Msg]string {
 		.Effects_Off          = "Efectos apagados",
 		.Effects_Off_Note     = "efectos apagados",
 		.Effects_Failed       = "EasyEffects no pudo cambiar los efectos.",
+		.Effects_Label        = "Efectos",
+		.No_Effects           = "Sin efectos",
+		.Effects_Unreadable   = "No se pudo leer este preajuste",
 		.Refreshed            = "Lista de preajustes actualizada.",
 		.Language_Saved       = "Idioma guardado.",
 		.Language_Save_Failed = "No se pudo guardar el idioma: %v",
@@ -218,4 +227,42 @@ save_language :: proc(s: Language_Setting) -> os.Error {
 	dir, path := language_file() or_return
 	if err := os.make_directory_all(dir); err != nil && err != .Exist do return err
 	return os.write_entire_file(path, LANGUAGE_FILE_VALUE[s])
+}
+
+// Display name of an EasyEffects effect id ("bass_enhancer"); unknown ids show as written, with
+// spaces for underscores, so a new EasyEffects effect never breaks the list.
+effect_label :: proc(id: string) -> string {
+	en, es: string
+	switch id {
+	case "autogain":             en, es = "Autogain", "Ganancia automática"
+	case "bass_enhancer":        en, es = "Bass Enhancer", "Realce de graves"
+	case "bass_loudness":        en, es = "Bass Loudness", "Sonoridad de graves"
+	case "compressor":           en, es = "Compressor", "Compresor"
+	case "convolver":            en, es = "Convolver", "Convolucionador"
+	case "crossfeed":            en, es = "Crossfeed", "Crossfeed"
+	case "crystalizer":          en, es = "Crystalizer", "Cristalizador"
+	case "deesser":              en, es = "Deesser", "De-esser"
+	case "delay":                en, es = "Delay", "Retardo"
+	case "echo_canceller":       en, es = "Echo Canceller", "Cancelador de eco"
+	case "equalizer":            en, es = "Equalizer", "Ecualizador"
+	case "exciter":              en, es = "Exciter", "Excitador"
+	case "expander":             en, es = "Expander", "Expansor"
+	case "filter":               en, es = "Filter", "Filtro"
+	case "gate":                 en, es = "Gate", "Puerta de ruido"
+	case "level_meter":          en, es = "Level Meter", "Medidor de nivel"
+	case "limiter":              en, es = "Limiter", "Limitador"
+	case "loudness":             en, es = "Loudness", "Sonoridad"
+	case "maximizer":            en, es = "Maximizer", "Maximizador"
+	case "multiband_compressor": en, es = "Multiband Compressor", "Compresor multibanda"
+	case "multiband_gate":       en, es = "Multiband Gate", "Puerta multibanda"
+	case "pitch":                en, es = "Pitch", "Tono"
+	case "reverb":               en, es = "Reverberation", "Reverberación"
+	case "rnnoise":              en, es = "Noise Reduction", "Reducción de ruido"
+	case "speex":                en, es = "Speex", "Speex"
+	case "stereo_tools":         en, es = "Stereo Tools", "Herramientas estéreo"
+	case:
+		label, _ := strings.replace_all(id, "_", " ", context.temp_allocator)
+		return label
+	}
+	return es if lang == .Spanish else en
 }

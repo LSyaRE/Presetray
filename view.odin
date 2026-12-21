@@ -12,6 +12,7 @@ LIST_Y    :: 136
 SELECT_H  :: 40
 PRIMARY_W :: 180 // fits "Iniciar EasyEffects"
 FOOTER_H  :: 48
+EFFECTS_Y :: LIST_Y + SELECT_H + 14
 
 Ui :: struct {
 	open:          bool, // preset dropdown is showing
@@ -60,6 +61,7 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	} else {
 		draw_select(app, ui, fonts)
 		draw_primary(app, ui^, fonts, out)
+		draw_effects(app, fonts)
 		draw_active_line(app, fonts)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
@@ -146,10 +148,43 @@ draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	}
 }
 
+// The selected preset's effects, in order, as chips: one line, then "+N" for the rest.
+@(private = "file")
+draw_effects :: proc(app: App, fonts: Fonts) {
+	y := f32(EFFECTS_Y)
+	x, right := f32(PAD), PAD + select_rect().width // the select's width, so the open dropdown covers it
+	text(fonts.small, tr(.Effects_Label), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
+	x += measure(fonts.small, tr(.Effects_Label)) + 10
+
+	info, known := selected_effects(app)
+	switch {
+	case !known:
+		return
+	case !info.ok:
+		text(fonts.small, tr(.Effects_Unreadable), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, ERROR)
+		return
+	case len(info.list) == 0:
+		text(fonts.small, tr(.No_Effects), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
+		return
+	}
+	for e, i in info.list {
+		label := effect_label(e.id)
+		w := chip_width(fonts.small, label)
+		// Keep room for a "+N" chip unless this is the last effect.
+		rest := len(info.list) - i - 1
+		reserve := rest > 0 ? 8 + chip_width(fonts.small, fmt.tprintf("+%d", rest)) : 0
+		if x + w + reserve > right {
+			chip(fonts.small, fmt.tprintf("+%d", len(info.list) - i), {x, y}, muted = true)
+			return
+		}
+		x += chip(fonts.small, label, {x, y}, muted = !e.enabled, struck = !e.enabled) + 8
+	}
+}
+
 // What EasyEffects has loaded right now.
 @(private = "file")
 draw_active_line :: proc(app: App, fonts: Fonts) {
-	y := f32(LIST_Y + SELECT_H + 20)
+	y := f32(EFFECTS_Y + CHIP_H + 16)
 	dot := rl.Vector2{PAD + 4, y + f32(fonts.body.baseSize) / 2}
 	active := app.active[app.kind]
 	switch {

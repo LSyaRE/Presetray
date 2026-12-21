@@ -39,6 +39,7 @@ test_next_match :: proc(t: ^testing.T) {
 @(test)
 test_update_switch_kind :: proc(t: ^testing.T) {
 	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
 	app.presets = {.Output = {"Bass", "Rock"}, .Input = {"Mic", "Voice"}}
 	app.active = {.Output = "Rock", .Input = "Voice"}
 	set_status(&app, true, "old error")
@@ -56,6 +57,7 @@ test_update_switch_kind :: proc(t: ^testing.T) {
 @(test)
 test_update_select_and_activate_guards :: proc(t: ^testing.T) {
 	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
 	app.presets[.Output] = {"Bass", "Rock"}
 	app.active[.Output] = "Rock"
 
@@ -87,6 +89,7 @@ test_parse_bypass :: proc(t: ^testing.T) {
 @(test)
 test_update_set_effects_guards :: proc(t: ^testing.T) {
 	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
 	app.effects_on = true
 	update(&app, Set_Effects{false}) // EasyEffects not running
 	testing.expect(t, app.job == nil && app.effects_on)
@@ -99,4 +102,32 @@ test_update_set_effects_guards :: proc(t: ^testing.T) {
 	app.job = &busy
 	update(&app, Set_Effects{false}) // another command in progress
 	testing.expect(t, app.job == &busy && app.effects_on)
+}
+
+@(test)
+test_parse_preset_effects :: proc(t: ^testing.T) {
+	fixture := `{"output": {"blocklist": [], "plugins_order": ["bass_enhancer#0", "equalizer#0", "limiter#1"],
+		"bass_enhancer#0": {"bypass": false, "amount": 6.0}, "equalizer#0": {"bypass": true}, "limiter#1": {}}}`
+	effects, ok := parse_preset_effects(transmute([]byte)fixture, .Output)
+	defer effects_destroy(effects)
+	testing.expect(t, ok)
+	testing.expect_value(t, len(effects), 3)
+	testing.expect_value(t, effects[0], Effect{"bass_enhancer", true})
+	testing.expect_value(t, effects[1].enabled, false) // "bypass": true inside the preset
+	testing.expect_value(t, effects[2], Effect{"limiter", true}) // instance number dropped, no settings = on
+
+	_, ok = parse_preset_effects(transmute([]byte)fixture, .Input) // wrong kind
+	testing.expect(t, !ok)
+	_, ok = parse_preset_effects(transmute([]byte)string(`{"output": `), .Output) // malformed
+	testing.expect(t, !ok)
+}
+
+@(test)
+test_effect_label :: proc(t: ^testing.T) {
+	set_language(.English)
+	testing.expect_value(t, effect_label("bass_enhancer"), "Bass Enhancer")
+	testing.expect_value(t, effect_label("new_effect"), "new effect") // unknown: shown as written
+	set_language(.Spanish)
+	testing.expect_value(t, effect_label("equalizer"), "Ecualizador")
+	set_language(.English)
 }

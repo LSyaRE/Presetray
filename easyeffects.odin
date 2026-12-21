@@ -1,5 +1,6 @@
 package main
 
+import "core:encoding/json"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -22,8 +23,7 @@ preset_name :: proc(filename: string) -> (string, bool) {
 
 // Presets are the *.json files EasyEffects keeps in $XDG_DATA_HOME/easyeffects/{output,input}.
 list_presets :: proc(kind: Kind, allocator := context.allocator) -> (names: []string, err: os.Error) {
-	data := os.user_data_dir(context.temp_allocator) or_return
-	dir := strings.concatenate({data, "/easyeffects/", KIND_NAME[kind]}, context.temp_allocator)
+	dir := preset_dir(kind) or_return
 
 	infos, read_err := os.read_directory_by_path(dir, -1, context.temp_allocator)
 	if read_err == .Not_Exist do return nil, nil
@@ -36,6 +36,53 @@ list_presets :: proc(kind: Kind, allocator := context.allocator) -> (names: []st
 	}
 	slice.sort(list[:])
 	return list[:], nil
+}
+
+// $XDG_DATA_HOME/easyeffects/<output|input> (temp allocated).
+preset_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
+	data := os.user_data_dir(context.temp_allocator) or_return
+	return strings.concatenate({data, "/easyeffects/", KIND_NAME[kind]}, context.temp_allocator), nil
+}
+
+// One entry of a preset's "plugins_order": "bass_enhancer#0" -> id "bass_enhancer".
+Effect :: struct {
+	id:      string,
+	enabled: bool, // false when the effect's own "bypass" is true
+}
+
+// The effects a preset file contains, in order. `ok` is false if it can't be read or parsed.
+preset_effects :: proc(kind: Kind, name: string, allocator := context.allocator) -> (effects: []Effect, ok: bool) {
+	dir, err := preset_dir(kind)
+	if err != nil do return nil, false
+	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+	if read_err != nil do return nil, false
+	return parse_preset_effects(data, kind, allocator)
+}
+
+// {"output": {"plugins_order": ["bass_enhancer#0", ...], "bass_enhancer#0": {"bypass": false, ...}}}
+parse_preset_effects :: proc(data: []byte, kind: Kind, allocator := context.allocator) -> (effects: []Effect, ok: bool) {
+	root, err := json.parse(data, allocator = context.temp_allocator)
+	if err != nil do return nil, false
+	top := root.(json.Object) or_return
+	preset := top[KIND_NAME[kind]].(json.Object) or_return
+	order := preset["plugins_order"].(json.Array) or_return
+
+	list := make([dynamic]Effect, 0, len(order), allocator)
+	for entry in order {
+		key := entry.(json.String) or_continue
+		id, _, _ := strings.partition(key, "#")
+		enabled := true
+		if settings, is_obj := preset[key].(json.Object); is_obj {
+			if bypass, is_bool := settings["bypass"].(json.Boolean); is_bool do enabled = !bypass
+		}
+		append(&list, Effect{strings.clone(id, allocator), enabled})
+	}
+	return list[:], true
+}
+
+effects_destroy :: proc(effects: []Effect) {
+	for e in effects do delete(e.id)
+	delete(effects)
 }
 
 // Runs `easyeffects <args>` and returns its trimmed stdout (temp allocated).

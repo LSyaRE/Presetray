@@ -87,6 +87,23 @@ load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 }
 
 TOGGLE_W :: 36
+CHIP_H   :: 24
+
+chip_width :: proc(font: rl.Font, label: string) -> f32 {
+	return measure(font, label) + 20
+}
+
+// A small label in a rounded box; muted for something switched off, struck through to say so
+// without relying on colour. Returns its width.
+chip :: proc(font: rl.Font, label: string, pos: rl.Vector2, muted := false, struck := false) -> f32 {
+	w := chip_width(font, label)
+	r := rl.Rectangle{pos.x, pos.y, w, CHIP_H}
+	rl.DrawRectangleRounded(r, 8 / CHIP_H, 6, muted ? FIELD : ROW_HOVER)
+	color := muted ? MUTED : TEXT
+	text(font, label, {pos.x + 10, pos.y + (CHIP_H - f32(font.baseSize)) / 2}, color)
+	if struck do rl.DrawLineEx({pos.x + 8, pos.y + CHIP_H / 2}, {pos.x + w - 8, pos.y + CHIP_H / 2}, 1, MUTED)
+	return w
+}
 
 // Switch track + label inside r, vertically centred; returns true on the frame the click is released over it.
 toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled := true) -> bool {
