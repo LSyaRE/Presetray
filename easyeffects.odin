@@ -44,6 +44,24 @@ preset_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
 	return strings.concatenate({data, "/easyeffects/", KIND_NAME[kind]}, context.temp_allocator), nil
 }
 
+// A preset name that stays inside its folder: not empty, no "/", not starting with ".".
+valid_preset_name :: proc(name: string) -> bool {
+	return name != "" && !strings.contains(name, "/") && !strings.has_prefix(name, ".")
+}
+
+// Moves a preset file to the desktop trash (freedesktop spec, via GLib's `gio trash`), so the file
+// manager can restore it. Never deletes in place.
+trash_preset :: proc(kind: Kind, name: string) -> bool {
+	if !valid_preset_name(name) do return false
+	dir, err := preset_dir(kind)
+	if err != nil do return false
+	path := strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator)
+	info, stat_err := os.stat(path, context.temp_allocator)
+	if stat_err != nil || info.type != .Regular do return false
+	state, _, _, exec_err := os.process_exec({command = {"gio", "trash", "--", path}}, context.temp_allocator)
+	return exec_err == nil && state.exit_code == 0
+}
+
 // One entry of a preset's "plugins_order": "bass_enhancer#0" -> id "bass_enhancer".
 Effect :: struct {
 	id:      string,

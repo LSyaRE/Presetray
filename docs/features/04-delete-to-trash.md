@@ -46,3 +46,18 @@ Activate or under the select.
 
 A deleted preset disappears from the list, shows up in the trash and comes back after "Restore"
 plus Refresh.
+
+## Status
+
+Built on 2026-12-21: `valid_preset_name` and `trash_preset` (`gio trash --`) in `easyeffects.odin`;
+`Ask_Delete`/`Cancel_Delete`/`Confirm_Delete` and `App.confirm_delete` in `app.odin`; a quiet
+"Delete..." button under Activate, the Delete key, and `draw_delete_dialog` in `view.odin`. While the
+dialog is open `input_blocked` (in `ui.odin`) makes everything behind it ignore the mouse, and the
+keyboard only answers Esc; Enter doesn't confirm. New in `ui.odin`: a `danger` button style and
+`text_wrapped`. The autoload warning waits for 07.
+
+Checked with a test preset copied from Flat: the file went to `~/.local/share/Trash/files` with a
+`.trashinfo` pointing at its original path, the list dropped it and the selection moved to the next
+preset. `gio trash --list` and `--restore` fail on this KDE session (no GVfs `trash://`); restoring works
+from Dolphin or with `ktrash6 --restore "trash:/0-<file>"` (KIO prefixes the trash's id). Checked in
+the app on 2026-12-21, including restoring a deleted preset.

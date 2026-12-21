@@ -32,6 +32,7 @@ App :: struct {
 	job:          ^Job, // EasyEffects command in progress
 	activated_at: f64, // when the last load succeeded, to highlight the result
 	effects:      [Kind]map[string]Preset_Effects, // read on demand from the preset files; cleared on Refresh
+	confirm_delete: bool, // the "Delete preset?" dialog is open for the selected preset
 }
 
 Preset_Effects :: struct {
@@ -48,6 +49,9 @@ Action :: union {
 	Activate,
 	Start,
 	Set_Effects,
+	Ask_Delete,
+	Cancel_Delete,
+	Confirm_Delete,
 }
 
 Switch_Kind :: struct {
@@ -63,6 +67,9 @@ Start :: struct {} // start EasyEffects
 Set_Effects :: struct {
 	on: bool, // switch every effect on or off (EasyEffects' global bypass)
 }
+Ask_Delete :: struct {} // open the confirmation for the selected preset
+Cancel_Delete :: struct {}
+Confirm_Delete :: struct {} // move the selected preset to the trash
 
 app_init :: proc(app: ^App, poller: ^Poller) {
 	app.poller, app.activated_at = poller, -100
@@ -103,6 +110,20 @@ update :: proc(app: ^App, action: Action) {
 		app.effects_on = a.on // show it at once; the job's read puts it back if the command fails
 		app.job = job_start({kind = .Set_Effects, effects_on = a.on})
 		poller_bump(app.poller)
+	case Ask_Delete:
+		if len(app.presets[app.kind]) > 0 do app.confirm_delete = true
+	case Cancel_Delete:
+		app.confirm_delete = false
+	case Confirm_Delete:
+		if !app.confirm_delete do return
+		app.confirm_delete = false
+		name := app.presets[app.kind][app.selected]
+		if !trash_preset(app.kind, name) {
+			set_status(app, true, tr(.Delete_Failed), name)
+			return
+		}
+		set_status(app, false, tr(.Deleted), name) // before the reload frees name
+		reload_presets(app) // the selection stays at the same index: the next preset
 	case Start:
 		if app.running || app.starting do return
 		p, err := start_easyeffects()

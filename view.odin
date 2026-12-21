@@ -24,6 +24,12 @@ Ui :: struct {
 Actions :: [dynamic]Action
 
 read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	// The dialog takes the keyboard. Enter doesn't confirm: a stray Enter must not delete.
+	if app.confirm_delete {
+		if rl.IsKeyPressed(.ESCAPE) do append(out, Cancel_Delete{})
+		for rl.GetCharPressed() != 0 {} // drop typed characters, or they'd select a preset afterwards
+		return
+	}
 	if rl.IsKeyPressed(.TAB) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
 		append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
 	}
@@ -32,6 +38,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 
 	n := len(app.presets[app.kind])
 	if n == 0 do return
+	if rl.IsKeyPressed(.DELETE) && !ui.open do append(out, Ask_Delete{})
 	if rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.DOWN) do append(out, Select{min(app.selected + 1, n - 1)})
 	if rl.IsKeyPressed(.UP) || rl.IsKeyPressedRepeat(.UP) do append(out, Select{max(app.selected - 1, 0)})
 	// In the open list Enter only picks, like a click; on the closed select it activates.
@@ -53,6 +60,8 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		scroll_into_view(app, ui)
 	}
 
+	if app.confirm_delete do ui.open = false
+	input_blocked = app.confirm_delete
 	draw_header(app, fonts, out)
 	if len(app.presets[app.kind]) == 0 {
 		ui.open = false
@@ -62,10 +71,59 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		draw_select(app, ui, fonts)
 		draw_primary(app, ui^, fonts, out)
 		draw_effects(app, fonts)
+		draw_delete_button(app, ui^, fonts, out)
 		draw_active_line(app, fonts)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
 	draw_footer(app, fonts)
+	input_blocked = false
+	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
+}
+
+// Under Activate, quieter than it: deleting is rare and shouldn't compete with activating.
+@(private = "file")
+draw_delete_button :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
+	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, EFFECTS_Y - 2, PRIMARY_W, CHIP_H + 4}
+	if button(fonts.small, r, tr(.Delete_Button), enabled = !ui.open) do append(out, Ask_Delete{})
+}
+
+// "Delete "X"?" over a dimmed screen. Moves the file to the trash, so it can be restored.
+@(private = "file")
+draw_delete_dialog :: proc(app: App, fonts: Fonts, out: ^Actions) {
+	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	rl.DrawRectangleRec({0, 0, w, h}, rl.Color{0, 0, 0, 160})
+
+	name := app.presets[app.kind][app.selected]
+	box_w := min(460, w - 2 * PAD)
+	inner := box_w - 48
+	// Height first, so the box can be centred: title, body, optional warning, buttons.
+	body := tr(.Delete_Body)
+	warn := name == app.active[app.kind]
+	measure_h :: proc(font: rl.Font, s: string, width: f32) -> f32 {
+		return text_wrapped(font, s, {}, width, TEXT, draw = false)
+	}
+	title := fit(fonts.body, fmt.tprintf(tr(.Delete_Title), name), inner)
+	content_h := f32(fonts.body.baseSize) + 14 + measure_h(fonts.small, body, inner)
+	if warn do content_h += 8 + measure_h(fonts.small, tr(.Delete_Active_Warning), inner)
+	box_h := 24 + content_h + 20 + 36 + 24
+	box := rl.Rectangle{(w - box_w) / 2, (h - box_h) / 2, box_w, box_h}
+
+	rl.DrawRectangleRounded(box, 8 / box_h, 6, FIELD)
+	rl.DrawRectangleRoundedLinesEx(box, 8 / box_h, 6, 1, LINE)
+	x, y := box.x + 24, box.y + 24
+	text(fonts.body, title, {x, y}, TEXT)
+	y += f32(fonts.body.baseSize) + 14
+	y += text_wrapped(fonts.small, body, {x, y}, inner, MUTED)
+	if warn {
+		y += 8
+		text_wrapped(fonts.small, tr(.Delete_Active_Warning), {x, y}, inner, ERROR)
+	}
+
+	bw := f32(150)
+	trash := rl.Rectangle{box.x + box_w - 24 - bw, box.y + box_h - 24 - 36, bw, 36}
+	cancel := rl.Rectangle{trash.x - 8 - 110, trash.y, 110, 36}
+	if button(fonts.body, cancel, tr(.Cancel)) do append(out, Cancel_Delete{})
+	if button(fonts.body, trash, tr(.Move_To_Trash), danger = true) do append(out, Confirm_Delete{})
 }
 
 // Title, engine indicator, Output/Input switch, language and Refresh.
@@ -101,7 +159,7 @@ draw_header :: proc(app: App, fonts: Fonts, out: ^Actions) {
 // Closed select: the chosen preset, an "Active" tag if it's the one loaded, and a chevron.
 @(private = "file")
 draw_select :: proc(app: App, ui: ^Ui, fonts: Fonts) {
-	mouse := rl.GetMousePosition()
+	mouse := mouse()
 	box := select_rect()
 	name, active := app.presets[app.kind][app.selected], app.active[app.kind]
 
@@ -212,7 +270,7 @@ draw_active_line :: proc(app: App, fonts: Fonts) {
 @(private = "file")
 draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	presets, active := app.presets[app.kind], app.active[app.kind]
-	mouse := rl.GetMousePosition()
+	mouse := mouse()
 	list := dropdown_rect(app)
 	in_list := rl.CheckCollisionPointRec(mouse, list)
 	if in_list do ui.scroll -= rl.GetMouseWheelMove() * ROW_H

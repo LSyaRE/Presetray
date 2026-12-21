@@ -131,3 +131,33 @@ test_effect_label :: proc(t: ^testing.T) {
 	testing.expect_value(t, effect_label("equalizer"), "Ecualizador")
 	set_language(.English)
 }
+
+@(test)
+test_valid_preset_name :: proc(t: ^testing.T) {
+	testing.expect(t, valid_preset_name("Bass"))
+	testing.expect(t, valid_preset_name("Rock 2 (live)"))
+	testing.expect(t, !valid_preset_name(""))
+	testing.expect(t, !valid_preset_name("../Bass"))
+	testing.expect(t, !valid_preset_name("a/b"))
+	testing.expect(t, !valid_preset_name(".hidden"))
+	testing.expect(t, !valid_preset_name(".."))
+}
+
+@(test)
+test_update_delete_guards :: proc(t: ^testing.T) {
+	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
+	update(&app, Ask_Delete{}) // no presets: nothing to delete
+	testing.expect(t, !app.confirm_delete)
+
+	presets := []string{"Bass"}
+	app.presets[.Output] = presets
+	defer app.presets[.Output] = nil
+	update(&app, Confirm_Delete{}) // without the dialog open, nothing happens
+	testing.expect(t, app.status == "")
+
+	update(&app, Ask_Delete{})
+	testing.expect(t, app.confirm_delete)
+	update(&app, Cancel_Delete{})
+	testing.expect(t, !app.confirm_delete)
+}

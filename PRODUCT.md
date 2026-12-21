@@ -35,8 +35,8 @@ A small, focused manager just for presets. EasyEffects is still the audio engine
 
 - Confirmed: create, edit and delete presets.
 - The app edits files that belong to EasyEffects: it must never corrupt or silently lose a user's preset.
-- Built: one select per kind (output and input) with an Activate button, loading through `easyeffects -l <name>` on a background thread; the active preset comes from `easyeffects -a <output|input>`, polled every 2 s. When EasyEffects isn't running, the app says the active preset is unknown and offers Start EasyEffects (`easyeffects --service-mode --hide-window`). Under the select, chips list the selected preset's effects in order (read from its JSON file; effects switched off inside the preset are struck through). A header switch turns every effect on or off (EasyEffects' global bypass, `easyeffects -b`). UI in English and Spanish, chosen in the app and saved to `~/.config/effects_arch/language`.
-- Not built yet: creating, editing and deleting presets.
+- Built: one select per kind (output and input) with an Activate button, loading through `easyeffects -l <name>` on a background thread; the active preset comes from `easyeffects -a <output|input>`, polled every 2 s. When EasyEffects isn't running, the app says the active preset is unknown and offers Start EasyEffects (`easyeffects --service-mode --hide-window`). Under the select, chips list the selected preset's effects in order (read from its JSON file; effects switched off inside the preset are struck through). A header switch turns every effect on or off (EasyEffects' global bypass, `easyeffects -b`). Delete... (or the Delete key) asks for confirmation, then moves the preset file to the desktop trash with `gio trash`, so it can be restored from the file manager. UI in English and Spanish, chosen in the app and saved to `~/.config/effects_arch/language`.
+- Not built yet: creating and editing presets.
 - Undecided: editing autoload rules.
 
 ## Evidence on Hand

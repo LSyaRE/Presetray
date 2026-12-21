@@ -86,6 +86,37 @@ load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 	return {load(path, 30, codepoints[:]), load(path, 18, codepoints[:]), load(path, 15, codepoints[:])}
 }
 
+// Set while a dialog is open, so nothing behind it reacts to the mouse.
+input_blocked: bool
+
+// The mouse position widgets react to: far off screen while input is blocked.
+mouse :: proc() -> rl.Vector2 {
+	return input_blocked ? {-1e6, -1e6} : rl.GetMousePosition()
+}
+
+// Draws s word-wrapped to `width`; returns the height used. With draw = false it only measures.
+text_wrapped :: proc(font: rl.Font, s: string, pos: rl.Vector2, width: f32, color: rl.Color, draw := true) -> f32 {
+	line_h := f32(font.baseSize) * 1.4
+	y := pos.y
+	line := ""
+	rest := s
+	for word in strings.split_iterator(&rest, " ") {
+		try := word if line == "" else fmt.tprintf("%s %s", line, word)
+		if line != "" && measure(font, try) > width {
+			if draw do text(font, line, {pos.x, y}, color)
+			y += line_h
+			line = word
+		} else {
+			line = try
+		}
+	}
+	if line != "" {
+		if draw do text(font, line, {pos.x, y}, color)
+		y += line_h
+	}
+	return y - pos.y
+}
+
 TOGGLE_W :: 36
 CHIP_H   :: 24
 
@@ -107,7 +138,7 @@ chip :: proc(font: rl.Font, label: string, pos: rl.Vector2, muted := false, stru
 
 // Switch track + label inside r, vertically centred; returns true on the frame the click is released over it.
 toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled := true) -> bool {
-	hover := enabled && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	hover := enabled && rl.CheckCollisionPointRec(mouse(), r)
 	track := rl.Rectangle{r.x, r.y + (r.height - 20) / 2, TOGGLE_W, 20}
 	knob_x := on ? track.x + TOGGLE_W - 10 : track.x + 10
 	switch {
@@ -127,8 +158,8 @@ toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled 
 }
 
 // Immediate-mode button: returns true on the frame the click is released over it.
-button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false) -> bool {
-	hover := enabled && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false, danger := false) -> bool {
+	hover := enabled && rl.CheckCollisionPointRec(mouse(), r)
 	pressed := hover && rl.IsMouseButtonDown(.LEFT)
 	label_color := enabled ? TEXT : MUTED
 	roundness := 8 / min(r.width, r.height) // 4px corners at any size
@@ -137,6 +168,12 @@ button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false,
 		bg := ACCENT
 		if hover do bg = rl.Color{120, 214, 186, 255}
 		if pressed do bg = rl.Color{74, 170, 142, 255}
+		rl.DrawRectangleRounded(r, roundness, 6, bg)
+		label_color = BG
+	} else if danger && enabled {
+		bg := ERROR
+		if hover do bg = rl.Color{246, 150, 136, 255}
+		if pressed do bg = rl.Color{214, 100, 86, 255}
 		rl.DrawRectangleRounded(r, roundness, 6, bg)
 		label_color = BG
 	} else {
