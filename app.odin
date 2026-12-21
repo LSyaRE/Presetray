@@ -34,7 +34,10 @@ App :: struct {
 	effects:      [Kind]map[string]Preset_Effects, // read on demand from the preset files; cleared on Refresh
 	confirm_delete: bool, // the "Delete preset?" dialog is open for the selected preset
 	name_dialog:    Name_Dialog, // the dialog asking a new preset's name
+	most_used:      [Kind][]string, // EasyEffects' most-used presets that still exist, up to MOST_USED_MAX
 }
+
+MOST_USED_MAX :: 5
 
 Name_Dialog :: enum {
 	None,
@@ -220,6 +223,9 @@ clear_effects :: proc(app: ^App) {
 reload_presets :: proc(app: ^App) {
 	clear_effects(app)
 	for kind in Kind {
+		for s in app.most_used[kind] do delete(s)
+		delete(app.most_used[kind])
+		app.most_used[kind] = nil
 
 		for s in app.presets[kind] do delete(s)
 		delete(app.presets[kind])
@@ -227,6 +233,7 @@ reload_presets :: proc(app: ^App) {
 		list, err := list_presets(kind)
 		app.presets[kind] = list
 		if err != nil do set_status(app, true, tr(.Read_Error), tr(KIND_LOWER_MSG[kind]), err)
+		app.most_used[kind] = existing_most_used(most_used(kind), list)
 	}
 	app.selected = clamp(app.selected, 0, max(len(app.presets[app.kind]) - 1, 0))
 }
@@ -312,6 +319,16 @@ unique_name :: proc(base: string, existing: []string) -> string {
 		if name_problem(s, existing) == nil do return s
 	}
 	return base
+}
+
+// The names in `used` that are still presets, in order, up to MOST_USED_MAX (heap copies).
+existing_most_used :: proc(used, presets: []string) -> []string {
+	out := make([dynamic]string, 0, MOST_USED_MAX)
+	for name in used {
+		if len(out) == MOST_USED_MAX do break
+		if index_of(presets, name) >= 0 && index_of(out[:], name) < 0 do append(&out, strings.clone(name))
+	}
+	return out[:]
 }
 
 index_of :: proc(list: []string, s: string) -> int {

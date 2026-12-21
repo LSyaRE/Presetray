@@ -50,6 +50,39 @@ valid_preset_name :: proc(name: string) -> bool {
 	return name != "" && !strings.contains(name, "/") && !strings.has_prefix(name, ".")
 }
 
+// EasyEffects' own most-used order for a kind, from ~/.config/easyeffects/db/easyeffectsrc (temp
+// allocated). EasyEffects writes that file lazily, so the order can lag behind the last few loads.
+most_used :: proc(kind: Kind) -> []string {
+	config, err := os.user_config_dir(context.temp_allocator)
+	if err != nil do return nil
+	data, read_err := os.read_entire_file(strings.concatenate({config, "/easyeffects/db/easyeffectsrc"}, context.temp_allocator), context.temp_allocator)
+	if read_err != nil do return nil
+	return parse_most_used(string(data), kind)
+}
+
+// The "mostUsedPresets=" line of [StreamOutputs] or [StreamInputs] in a Qt-style INI file.
+parse_most_used :: proc(ini: string, kind: Kind) -> []string {
+	want := kind == .Output ? "[StreamOutputs]" : "[StreamInputs]"
+	in_section := false
+	rest := ini
+	for raw in strings.split_lines_iterator(&rest) {
+		line := strings.trim_space(raw)
+		if strings.has_prefix(line, "[") {
+			in_section = line == want
+			continue
+		}
+		if !in_section || !strings.has_prefix(line, "mostUsedPresets=") do continue
+		value := line[len("mostUsedPresets="):]
+		names := make([dynamic]string, context.temp_allocator)
+		for item in strings.split_iterator(&value, ",") {
+			name := strings.trim(strings.trim_space(item), "\"")
+			if name != "" do append(&names, name)
+		}
+		return names[:]
+	}
+	return nil
+}
+
 // Writes a new preset file atomically: a temporary file in the same folder, then a rename, so
 // EasyEffects never sees half a file. Refuses to replace an existing preset.
 write_new_preset :: proc(kind: Kind, name: string, data: []byte) -> os.Error {

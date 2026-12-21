@@ -217,6 +217,21 @@ chip :: proc(font: rl.Font, label: string, pos: rl.Vector2, muted := false, stru
 	return w
 }
 
+// A clickable chip; `current` marks the one in use with an accent border. Returns its width and
+// whether it was clicked (released over it) this frame.
+chip_button :: proc(font: rl.Font, label: string, pos: rl.Vector2, current := false, enabled := true) -> (w: f32, clicked: bool) {
+	w = chip_width(font, label)
+	r := rl.Rectangle{pos.x, pos.y, w, CHIP_H}
+	hover := enabled && rl.CheckCollisionPointRec(mouse(), r)
+	rl.DrawRectangleRounded(r, 8 / CHIP_H, 6, hover ? ROW_SELECTED : FIELD)
+	border := LINE
+	if current do border = ACCENT
+	else if hover do border = MUTED
+	rl.DrawRectangleRoundedLinesEx(r, 8 / CHIP_H, 6, 1, border)
+	text(font, label, {pos.x + 10, pos.y + (CHIP_H - f32(font.baseSize)) / 2}, enabled ? TEXT : MUTED)
+	return w, hover && rl.IsMouseButtonReleased(.LEFT)
+}
+
 // Switch track + label inside r, vertically centred; returns true on the frame the click is released over it.
 toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled := true) -> bool {
 	hover := enabled && rl.CheckCollisionPointRec(mouse(), r)

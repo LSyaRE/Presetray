@@ -213,3 +213,29 @@ test_write_new_file :: proc(t: ^testing.T) {
 	infos, _ := os.read_directory_by_path(dir, -1, context.temp_allocator)
 	testing.expect_value(t, len(infos), 1) // no temporary file left behind
 }
+
+@(test)
+test_most_used :: proc(t: ^testing.T) {
+	ini := `[Presets]
+x=1
+
+[StreamInputs]
+mostUsedPresets=Mic Clarity
+
+[StreamOutputs]
+mostUsedPresets=Bass, Classical,"Old One",Rock,Electronic,Pop
+usedPresets=Bass:16
+`
+	out := parse_most_used(ini, .Output)
+	testing.expect_value(t, len(out), 6)
+	testing.expect_value(t, out[1], "Classical") // trimmed
+	testing.expect_value(t, out[2], "Old One") // quotes removed
+	testing.expect_value(t, parse_most_used(ini, .Input)[0], "Mic Clarity") // section scoping
+	testing.expect_value(t, len(parse_most_used("[StreamOutputs]\nother=1\n", .Output)), 0)
+
+	presets := []string{"Bass", "Classical", "Electronic", "Pop", "Rock"}
+	kept := existing_most_used(out, presets)
+	defer { for s in kept do delete(s); delete(kept) }
+	testing.expect_value(t, len(kept), MOST_USED_MAX) // "Old One" no longer exists; capped at 5
+	testing.expect_value(t, kept[2], "Rock")
+}

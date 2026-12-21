@@ -51,3 +51,17 @@ activates, since the row exists for speed. This is the same open question as "ac
 
 The row shows EasyEffects' own most-used order for the current tab and a chip click activates that
 preset.
+
+## Status
+
+Built on 2026-12-21: `most_used`/`parse_most_used` in `easyeffects.odin`; `App.most_used` (only names
+that are still presets, up to `MOST_USED_MAX` = 5) loaded with the preset list at start and on
+Refresh, via `existing_most_used` in `app.odin`; `draw_most_used` and `chip_button` (accent border on
+the active preset). Decision: a click activates at once (`Select` + `Activate`).
+
+Difference from the plan: the row sits under the active-preset line instead of above the select, so
+hiding it (as on the Input tab here, where EasyEffects has no list yet) leaves no gap and nothing else
+moves. The chips are disabled while EasyEffects is down or busy, and the open dropdown covers them.
+
+Checked against the real EasyEffects: the chip actions activated Classical, then the original preset
+was restored. Checked in the app on 2026-12-21.

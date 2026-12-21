@@ -13,6 +13,8 @@ SELECT_H  :: 40
 PRIMARY_W :: 180 // fits "Iniciar EasyEffects"
 FOOTER_H  :: 48
 EFFECTS_Y :: LIST_Y + SELECT_H + 14
+ACTIVE_Y    :: EFFECTS_Y + CHIP_H + 16
+MOST_USED_Y :: ACTIVE_Y + 36
 
 Ui :: struct {
 	open:          bool, // preset dropdown is showing
@@ -101,6 +103,7 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		draw_effects(app, fonts)
 		draw_side_buttons(app, ui^, fonts, out)
 		draw_active_line(app, fonts)
+		draw_most_used(app, ui^, fonts, out)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
 	draw_footer(app, fonts)
@@ -318,10 +321,32 @@ draw_effects :: proc(app: App, fonts: Fonts) {
 	}
 }
 
+// One click on a frequent preset activates it. Hidden when EasyEffects has no most-used list yet.
+@(private = "file")
+draw_most_used :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
+	names := app.most_used[app.kind]
+	if len(names) == 0 do return
+	y := f32(MOST_USED_Y)
+	x, right := f32(PAD), PAD + select_rect().width // covered by the open dropdown, like the rows above
+	text(fonts.small, tr(.Most_Used), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
+	x += measure(fonts.small, tr(.Most_Used)) + 10
+	enabled := app.running && app.job == nil && !ui.open
+	for name in names {
+		label := fit(fonts.small, name, 140)
+		if x + chip_width(fonts.small, label) > right do break
+		w, clicked := chip_button(fonts.small, label, {x, y}, current = name == app.active[app.kind], enabled = enabled)
+		if clicked {
+			append(out, Select{index_of(app.presets[app.kind], name)})
+			append(out, Activate{})
+		}
+		x += w + 8
+	}
+}
+
 // What EasyEffects has loaded right now.
 @(private = "file")
 draw_active_line :: proc(app: App, fonts: Fonts) {
-	y := f32(EFFECTS_Y + CHIP_H + 16)
+	y := f32(ACTIVE_Y)
 	dot := rl.Vector2{PAD + 4, y + f32(fonts.body.baseSize) / 2}
 	active := app.active[app.kind]
 	switch {
