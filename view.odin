@@ -1,0 +1,246 @@
+package main
+
+// The screen: reads App, draws it, and turns clicks and keys into Actions.
+// It never changes App or calls EasyEffects; it only owns Ui, the state of the dropdown.
+
+import "core:fmt"
+import rl "vendor:raylib"
+
+PAD       :: 28
+ROW_H     :: 40
+LIST_Y    :: 136
+SELECT_H  :: 40
+PRIMARY_W :: 180 // fits "Iniciar EasyEffects"
+FOOTER_H  :: 48
+
+Ui :: struct {
+	open:          bool, // preset dropdown is showing
+	scroll:        f32,
+	kind:          Kind, // to notice a tab switch
+	last_selected: int, // to notice a selection change
+}
+
+Actions :: [dynamic]Action
+
+read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	if rl.IsKeyPressed(.TAB) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
+		append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
+	}
+	if rl.IsKeyPressed(.F5) do append(out, Refresh{})
+	if rl.IsKeyPressed(.ESCAPE) do ui.open = false
+
+	n := len(app.presets[app.kind])
+	if n == 0 do return
+	if rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.DOWN) do append(out, Select{min(app.selected + 1, n - 1)})
+	if rl.IsKeyPressed(.UP) || rl.IsKeyPressedRepeat(.UP) do append(out, Select{max(app.selected - 1, 0)})
+	// In the open list Enter only picks, like a click; on the closed select it activates.
+	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) {
+		if ui.open do ui.open = false
+		else do append(out, Activate{})
+	}
+	for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() {
+		if i := next_match(app.presets[app.kind], app.selected, c); i >= 0 do append(out, Select{i})
+	}
+}
+
+draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	if app.kind != ui.kind {
+		ui.kind, ui.open, ui.scroll = app.kind, false, 0
+	}
+	if app.selected != ui.last_selected {
+		ui.last_selected = app.selected
+		scroll_into_view(app, ui)
+	}
+
+	draw_header(app, fonts, out)
+	if len(app.presets[app.kind]) == 0 {
+		ui.open = false
+		text(fonts.body, fmt.tprintf(tr(.No_Presets), tr(KIND_LOWER_MSG[app.kind])), {PAD, LIST_Y + 24}, TEXT)
+		text(fonts.small, tr(.No_Presets_Hint), {PAD, LIST_Y + 52}, MUTED)
+	} else {
+		draw_select(app, ui, fonts)
+		draw_primary(app, ui^, fonts, out)
+		draw_active_line(app, fonts)
+		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
+	}
+	draw_footer(app, fonts)
+}
+
+// Title, engine indicator, Output/Input switch, language and Refresh.
+@(private = "file")
+draw_header :: proc(app: App, fonts: Fonts, out: ^Actions) {
+	w := f32(rl.GetScreenWidth())
+	text(fonts.title, tr(.Title), {PAD, PAD}, TEXT)
+	engine := tr(app.running ? .Engine_Running : .Engine_Stopped)
+	engine_w := measure(fonts.small, engine)
+	rl.DrawCircleV({w - PAD - engine_w - 12, PAD + 15}, 4, app.running ? ACCENT : ERROR)
+	text(fonts.small, engine, {w - PAD - engine_w, PAD + 7}, MUTED)
+
+	for kind, i in Kind {
+		if button(fonts.body, {PAD + f32(i) * 110, 84, 110, 32}, tr(KIND_MSG[kind]), selected = kind == app.kind) {
+			append(out, Switch_Kind{kind})
+		}
+	}
+	if button(fonts.body, {w - PAD - 110, 84, 110, 32}, tr(.Refresh)) do append(out, Refresh{})
+	lang_label := fmt.tprintf("%s: %s", tr(.Language), language_label(language))
+	if button(fonts.body, {w - PAD - 110 - 8 - 160, 84, 160, 32}, lang_label) do append(out, Cycle_Language{})
+}
+
+// Closed select: the chosen preset, an "Active" tag if it's the one loaded, and a chevron.
+@(private = "file")
+draw_select :: proc(app: App, ui: ^Ui, fonts: Fonts) {
+	mouse := rl.GetMousePosition()
+	box := select_rect()
+	name, active := app.presets[app.kind][app.selected], app.active[app.kind]
+
+	box_hover := !ui.open && rl.CheckCollisionPointRec(mouse, box)
+	rl.DrawRectangleRounded(box, 0.2, 6, box_hover ? ROW_HOVER : FIELD)
+	rl.DrawRectangleRoundedLinesEx(box, 0.2, 6, 1, ui.open || box_hover ? ACCENT : LINE)
+	name_w := box.width - 14 - 36 - (name == active ? tag_width(fonts) : 8)
+	text(fonts.body, fit(fonts.body, name, name_w), {box.x + 14, box.y + (SELECT_H - f32(fonts.body.baseSize)) / 2}, TEXT)
+	cx, cy := box.x + box.width - 20, box.y + SELECT_H / 2
+	if ui.open do rl.DrawTriangle({cx - 5, cy + 3}, {cx + 5, cy + 3}, {cx, cy - 3}, MUTED)
+	else do rl.DrawTriangle({cx - 5, cy - 3}, {cx, cy + 3}, {cx + 5, cy - 3}, MUTED)
+	if name == active do active_tag(fonts.small, box.x + box.width - 36, box.y, SELECT_H)
+
+	// Toggle on release over the box, like the buttons; a press elsewhere closes it.
+	if rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(mouse, box) {
+		ui.open = !ui.open
+		if ui.open {
+			list := dropdown_rect(app)
+			ui.scroll = clamp(f32(app.selected * ROW_H) - list.height / 2, 0, max_scroll(app, list))
+		}
+	} else if ui.open && rl.IsMouseButtonPressed(.LEFT) && !rl.CheckCollisionPointRec(mouse, box) && !rl.CheckCollisionPointRec(mouse, dropdown_rect(app)) {
+		ui.open = false
+	}
+}
+
+// Activate, or Start while EasyEffects is down. Accent-filled only when there's something to do;
+// disabled while the dropdown is open, so a click meant for an option can't hit it.
+@(private = "file")
+draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
+	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, LIST_Y, PRIMARY_W, SELECT_H}
+	switch {
+	case app.job != nil:
+		button(fonts.body, r, tr(.Activating), enabled = false)
+	case app.starting:
+		button(fonts.body, r, tr(.Starting_Short), enabled = false)
+	case !app.running:
+		if button(fonts.body, r, tr(.Start), enabled = !ui.open, primary = true) do append(out, Start{})
+	case app.presets[app.kind][app.selected] == app.active[app.kind]:
+		button(fonts.body, r, tr(.Active), enabled = false)
+	case:
+		if button(fonts.body, r, tr(.Activate), enabled = !ui.open, primary = true) do append(out, Activate{})
+	}
+}
+
+// What EasyEffects has loaded right now.
+@(private = "file")
+draw_active_line :: proc(app: App, fonts: Fonts) {
+	y := f32(LIST_Y + SELECT_H + 20)
+	dot := rl.Vector2{PAD + 4, y + f32(fonts.body.baseSize) / 2}
+	active := app.active[app.kind]
+	switch {
+	case app.starting:
+		rl.DrawCircleV(dot, 4, MUTED)
+		text(fonts.body, tr(.Starting), {PAD + 16, y}, MUTED)
+	case !app.running:
+		rl.DrawCircleV(dot, 4, ERROR)
+		text(fonts.body, tr(.Unknown_Active), {PAD + 16, y}, MUTED)
+	case active != "":
+		rl.DrawCircleV(dot, 4, ACCENT)
+		// Accent for a moment after a load, so the result shows where the user is looking.
+		just := app.now - app.activated_at < 2.5
+		// Kept to the select's width, so the open dropdown fully covers it.
+		line := fit(fonts.body, fmt.tprintf(tr(.Active_Preset), active), select_rect().width - 16)
+		text(fonts.body, line, {PAD + 16, y}, just ? ACCENT : TEXT)
+	case:
+		text(fonts.body, tr(.No_Active), {PAD, y}, MUTED)
+	}
+}
+
+@(private = "file")
+draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	presets, active := app.presets[app.kind], app.active[app.kind]
+	mouse := rl.GetMousePosition()
+	list := dropdown_rect(app)
+	in_list := rl.CheckCollisionPointRec(mouse, list)
+	if in_list do ui.scroll -= rl.GetMouseWheelMove() * ROW_H
+	ui.scroll = clamp(ui.scroll, 0, max_scroll(app, list))
+
+	rl.DrawRectangleRec(list, FIELD)
+	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
+	for item, i in presets {
+		row := rl.Rectangle{list.x, list.y + f32(i * ROW_H) - ui.scroll, list.width, ROW_H}
+		if row.y + row.height < list.y || row.y > list.y + list.height do continue
+		hovered := in_list && rl.CheckCollisionPointRec(mouse, row)
+
+		if i == app.selected {
+			rl.DrawRectangleRec(row, ROW_SELECTED)
+			rl.DrawRectangleRec({row.x, row.y, 3, row.height}, MUTED)
+		} else if hovered {
+			rl.DrawRectangleRec(row, ROW_HOVER)
+		}
+		item_w := row.width - 14 - 36 - (item == active ? tag_width(fonts) : 8)
+		text(fonts.body, fit(fonts.body, item, item_w), {row.x + 14, row.y + (ROW_H - f32(fonts.body.baseSize)) / 2}, TEXT)
+		// Same right edge as the tag in the select, so the two line up.
+		if item == active do active_tag(fonts.small, row.x + row.width - 36, row.y, ROW_H)
+
+		if hovered && rl.IsMouseButtonReleased(.LEFT) {
+			append(out, Select{i})
+			ui.open = false
+		}
+	}
+	rl.EndScissorMode()
+
+	// Scrollbar thumb, only when some options are out of view.
+	content_h := f32(len(presets) * ROW_H)
+	if content_h > list.height {
+		thumb_h := max(list.height * list.height / content_h, 24)
+		thumb_y := list.y + (list.height - thumb_h) * ui.scroll / (content_h - list.height)
+		rl.DrawRectangleRounded({list.x + list.width - 7, thumb_y + 3, 4, thumb_h - 6}, 1, 4, MUTED)
+	}
+	rl.DrawRectangleLinesEx(list, 1, LINE)
+}
+
+// Last action result, or the keyboard hint.
+@(private = "file")
+draw_footer :: proc(app: App, fonts: Fonts) {
+	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	rl.DrawLineV({PAD, h - FOOTER_H}, {w - PAD, h - FOOTER_H}, DIVIDER)
+	footer := app.status if app.status != "" else tr(.Keys_Hint)
+	text(fonts.small, fit(fonts.small, footer, w - 2 * PAD), {PAD, h - FOOTER_H + 16}, app.status_error ? ERROR : MUTED)
+}
+
+// Keeps the selection visible in the open dropdown after the keyboard moves it.
+@(private = "file")
+scroll_into_view :: proc(app: App, ui: ^Ui) {
+	view_h := dropdown_rect(app).height
+	top := f32(app.selected * ROW_H)
+	if top < ui.scroll do ui.scroll = top
+	if top + ROW_H > ui.scroll + view_h do ui.scroll = top + ROW_H - view_h
+}
+
+@(private = "file")
+select_rect :: proc() -> rl.Rectangle {
+	return {PAD, LIST_Y, f32(rl.GetScreenWidth()) - 2 * PAD - PRIMARY_W - 8, SELECT_H}
+}
+
+// Where the open dropdown's options go: under the select, down to the footer.
+@(private = "file")
+dropdown_rect :: proc(app: App) -> rl.Rectangle {
+	y := f32(LIST_Y + SELECT_H + 4)
+	max_h := f32(rl.GetScreenHeight() - FOOTER_H - 8) - y
+	return {PAD, y, select_rect().width, min(f32(len(app.presets[app.kind]) * ROW_H), max_h)}
+}
+
+@(private = "file")
+max_scroll :: proc(app: App, list: rl.Rectangle) -> f32 {
+	return max(f32(len(app.presets[app.kind]) * ROW_H) - list.height, 0)
+}
+
+// Room the "● Active" tag takes, including the gap before the name.
+@(private = "file")
+tag_width :: proc(fonts: Fonts) -> f32 {
+	return measure(fonts.small, tr(.Active)) + 24
+}

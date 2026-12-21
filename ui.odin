@@ -1,0 +1,113 @@
+package main
+
+// Drawing toolkit: colours, fonts and the small immediate-mode widgets the view is built from.
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:unicode/utf8"
+import rl "vendor:raylib"
+
+BG            :: rl.Color{22, 24, 29, 255}
+FIELD         :: rl.Color{31, 34, 41, 255} // controls and the open dropdown, a step above BG
+ROW_HOVER     :: rl.Color{39, 43, 52, 255}
+ROW_SELECTED  :: rl.Color{46, 51, 62, 255} // neutral: green is only for "loaded in EasyEffects"
+LINE          :: rl.Color{96, 103, 118, 255} // control borders, 3.1:1 on BG
+DIVIDER       :: rl.Color{48, 53, 64, 255} // decorative rule, no contrast need
+TEXT          :: rl.Color{230, 232, 238, 255}
+MUTED         :: rl.Color{154, 161, 173, 255}
+ACCENT        :: rl.Color{92, 200, 168, 255}
+ERROR         :: rl.Color{240, 122, 106, 255}
+
+Fonts :: struct {
+	title, body, small: rl.Font,
+}
+
+// Green dot + "Active", right-aligned to right_x and centered in a row of height row_h.
+active_tag :: proc(font: rl.Font, right_x, y, row_h: f32) {
+	label_w := measure(font, tr(.Active))
+	rl.DrawCircleV({right_x - label_w - 12, y + row_h / 2}, 4, ACCENT)
+	text(font, tr(.Active), {right_x - label_w, y + (row_h - f32(font.baseSize)) / 2}, ACCENT)
+}
+
+cstr :: proc(s: string) -> cstring {
+	return strings.clone_to_cstring(s, context.temp_allocator)
+}
+
+measure :: proc(font: rl.Font, s: string) -> f32 {
+	return rl.MeasureTextEx(font, cstr(s), f32(font.baseSize), 0).x
+}
+
+// s, or as much of it as fits in max_w followed by "..." (the fonts have no "…" glyph).
+fit :: proc(font: rl.Font, s: string, max_w: f32) -> string {
+	if measure(font, s) <= max_w do return s
+	for end := len(s); end > 0; {
+		_, size := utf8.decode_last_rune_in_string(s[:end])
+		end -= size
+		short := fmt.tprintf("%s...", s[:end])
+		if measure(font, short) <= max_w do return short
+	}
+	return "..."
+}
+
+text :: proc(font: rl.Font, s: string, pos: rl.Vector2, color: rl.Color) {
+	rl.DrawTextEx(font, cstr(s), pos, f32(font.baseSize), 0, color)
+}
+
+// shortcut: fonts are rasterized at 1x pixel sizes, so HiDPI screens get them scaled; load at GetWindowScaleDPI() when that matters.
+// shortcut: glyphs come from the preset names at startup; a new preset with new characters needs a restart, reload fonts on refresh if that matters.
+load_fonts :: proc(presets: [Kind][]string) -> Fonts {
+	// Use the desktop's own sans-serif face; fall back to raylib's built-in font.
+	state, stdout, _, err := os.process_exec({command = {"fc-match", "-f", "%{file}", "sans-serif"}}, context.temp_allocator)
+	path := string(stdout)
+	if err != nil || state.exit_code != 0 || !os.exists(path) {
+		d := rl.GetFontDefault()
+		return {d, d, d}
+	}
+
+	// Printable ASCII + Latin-1 (skipping the C1 control range), plus whatever the preset names use
+	// (Cyrillic, Greek, ...), when the font has those glyphs.
+	codepoints := make([dynamic]rune, context.temp_allocator)
+	for c in rune(32) ..< 127 do append(&codepoints, c)
+	for c in rune(160) ..< 256 do append(&codepoints, c)
+	seen := make(map[rune]bool, context.temp_allocator)
+	for list in presets do for name in list do for c in name {
+		if c >= 256 && !seen[c] {
+			seen[c] = true
+			append(&codepoints, c)
+		}
+	}
+
+	load :: proc(path: string, size: i32, cps: []rune) -> rl.Font {
+		f := rl.LoadFontEx(cstr(path), size, raw_data(cps), i32(len(cps)))
+		rl.SetTextureFilter(f.texture, .BILINEAR)
+		return f
+	}
+	return {load(path, 30, codepoints[:]), load(path, 18, codepoints[:]), load(path, 15, codepoints[:])}
+}
+
+// Immediate-mode button: returns true on the frame the click is released over it.
+button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false) -> bool {
+	hover := enabled && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	pressed := hover && rl.IsMouseButtonDown(.LEFT)
+	label_color := enabled ? TEXT : MUTED
+	roundness := 8 / min(r.width, r.height) // 4px corners at any size
+
+	if primary && enabled {
+		bg := ACCENT
+		if hover do bg = rl.Color{120, 214, 186, 255}
+		if pressed do bg = rl.Color{74, 170, 142, 255}
+		rl.DrawRectangleRounded(r, roundness, 6, bg)
+		label_color = BG
+	} else {
+		bg := FIELD
+		if hover do bg = ROW_HOVER
+		if selected || pressed do bg = rl.Color{36, 70, 62, 255}
+		rl.DrawRectangleRounded(r, roundness, 6, bg)
+		rl.DrawRectangleRoundedLinesEx(r, roundness, 6, 1, hover || selected ? ACCENT : LINE)
+	}
+
+	size := rl.MeasureTextEx(font, cstr(label), f32(font.baseSize), 0)
+	text(font, label, {r.x + (r.width - size.x) / 2, r.y + (r.height - size.y) / 2}, label_color)
+	return hover && rl.IsMouseButtonReleased(.LEFT)
+}

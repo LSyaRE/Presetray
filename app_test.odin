@@ -35,3 +35,39 @@ test_next_match :: proc(t: ^testing.T) {
 	testing.expect_value(t, next_match(list, 0, 'm'), 4) // non-ASCII name
 	testing.expect_value(t, next_match(list, 2, 'z'), -1)
 }
+
+@(test)
+test_update_switch_kind :: proc(t: ^testing.T) {
+	app: App
+	app.presets = {.Output = {"Bass", "Rock"}, .Input = {"Mic", "Voice"}}
+	app.active = {.Output = "Rock", .Input = "Voice"}
+	set_status(&app, true, "old error")
+
+	update(&app, Switch_Kind{.Input})
+	testing.expect_value(t, app.kind, Kind.Input)
+	testing.expect_value(t, app.selected, 1) // starts on the active preset
+	testing.expect_value(t, app.status, "") // the other tab's message is gone
+
+	set_status(&app, true, "kept")
+	update(&app, Switch_Kind{.Input}) // same tab: nothing changes
+	testing.expect_value(t, app.status, "kept")
+}
+
+@(test)
+test_update_select_and_activate_guards :: proc(t: ^testing.T) {
+	app: App
+	app.presets[.Output] = {"Bass", "Rock"}
+	app.active[.Output] = "Rock"
+
+	update(&app, Select{1})
+	testing.expect_value(t, app.selected, 1)
+	update(&app, Select{5}) // out of range: ignored
+	testing.expect_value(t, app.selected, 1)
+
+	// None of these may start a load: no thread, no job.
+	update(&app, Activate{}) // EasyEffects not running
+	testing.expect(t, app.job == nil)
+	app.running = true
+	update(&app, Activate{}) // the selection is already the active preset
+	testing.expect(t, app.job == nil)
+}

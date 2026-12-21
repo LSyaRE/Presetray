@@ -1,0 +1,192 @@
+package main
+
+// The model and its update: the only place that changes App or asks EasyEffects to do something.
+// It reads the clock from App.now, set by the main loop, so it can be tested without a window.
+
+import "core:fmt"
+import "core:os"
+import "core:sync"
+import "core:unicode"
+import "core:unicode/utf8"
+
+START_TIMEOUT  :: 15 // seconds
+STATUS_SECONDS :: 4
+
+App :: struct {
+	kind:         Kind,
+	presets:      [Kind][]string,
+	active:       [Kind]string,
+	running:      bool,
+	selected:     int,
+	now:          f64, // seconds, from the main loop
+	status_buf:   [256]u8,
+	status:       string,
+	status_error: bool,
+	status_time:  f64, // success messages clear after STATUS_SECONDS
+	poller:       ^Poller,
+	starting:     bool, // Start was clicked and EasyEffects isn't up yet
+	start_time:   f64,
+	start_proc:   os.Process,
+	job:          ^Activation, // preset load in progress
+	activated_at: f64, // when the last load succeeded, to highlight the result
+}
+
+// What the user asked for this frame. The view and the keyboard produce these; update applies them.
+Action :: union {
+	Switch_Kind,
+	Select,
+	Refresh,
+	Cycle_Language,
+	Activate,
+	Start,
+}
+
+Switch_Kind :: struct {
+	kind: Kind,
+}
+Select :: struct {
+	index: int,
+}
+Refresh :: struct {}
+Cycle_Language :: struct {} // System -> English -> Spanish, saved
+Activate :: struct {} // load the selected preset
+Start :: struct {} // start EasyEffects
+
+app_init :: proc(app: ^App, poller: ^Poller) {
+	app.poller, app.activated_at = poller, -100
+	reload_presets(app)
+	apply_engine(app, read_engine_state()) // once, so the first frame is already right
+	app.selected = max(index_of(app.presets[app.kind], app.active[app.kind]), 0)
+}
+
+update :: proc(app: ^App, action: Action) {
+	switch a in action {
+	case Switch_Kind:
+		if a.kind == app.kind do return
+		app.status = "" // a message about the other tab would be misleading here
+		app.kind = a.kind
+		app.selected = max(index_of(app.presets[a.kind], app.active[a.kind]), 0)
+	case Select:
+		if a.index >= 0 && a.index < len(app.presets[app.kind]) do app.selected = a.index
+	case Refresh:
+		reload_presets(app)
+		if app.poller != nil do poller_refresh(app.poller) // EasyEffects' state comes from the poller
+		set_status(app, false, tr(.Refreshed))
+	case Cycle_Language:
+		next := Language_Setting((int(language) + 1) % len(Language_Setting))
+		set_language(next)
+		if err := save_language(next); err != nil do set_status(app, true, tr(.Language_Save_Failed), err)
+		else do set_status(app, false, tr(.Language_Saved))
+	case Activate:
+		presets := app.presets[app.kind]
+		if len(presets) == 0 || !app.running || app.job != nil do return
+		name := presets[app.selected]
+		if name == app.active[app.kind] do return
+		app.job = activation_start(name)
+		poller_bump(app.poller) // a poll from before the load would show the old preset
+	case Start:
+		if app.running || app.starting do return
+		p, err := start_easyeffects()
+		if err != nil {
+			set_status(app, true, tr(.Start_Failed), err)
+			return
+		}
+		app.start_proc, app.starting, app.start_time = p, true, app.now
+		app.status = ""
+	}
+}
+
+// Once per frame: takes background results and runs the timers.
+tick :: proc(app: ^App, now: f64) {
+	app.now = now
+	if state, ok := poller_take(app.poller); ok do apply_engine(app, state)
+	check_start(app)
+	check_activation(app)
+	if app.status != "" && !app.status_error && app.now - app.status_time > STATUS_SECONDS do app.status = ""
+}
+
+set_status :: proc(app: ^App, is_error: bool, format: string, args: ..any) {
+	app.status = fmt.bprintf(app.status_buf[:], format, ..args)
+	app.status_error = is_error
+	app.status_time = app.now
+}
+
+@(private = "file")
+reload_presets :: proc(app: ^App) {
+	for kind in Kind {
+		for s in app.presets[kind] do delete(s)
+		delete(app.presets[kind])
+
+		list, err := list_presets(kind)
+		app.presets[kind] = list
+		if err != nil do set_status(app, true, tr(.Read_Error), tr(KIND_LOWER_MSG[kind]), err)
+	}
+	app.selected = clamp(app.selected, 0, max(len(app.presets[app.kind]) - 1, 0))
+}
+
+// Takes EasyEffects' state from a poll or a finished load: keeps the engine indicator and active preset current.
+@(private = "file")
+apply_engine :: proc(app: ^App, state: Engine_State) {
+	app.running = state.running
+	for kind in Kind {
+		delete(app.active[kind])
+		app.active[kind] = state.active[kind]
+	}
+}
+
+@(private = "file")
+check_activation :: proc(app: ^App) {
+	job := app.job
+	if job == nil || !sync.atomic_load(&job.done) do return
+	poller_bump(app.poller) // polls that started during the load may predate it
+	apply_engine(app, job.state)
+	switch job.result {
+	case .Loaded:
+		app.activated_at = app.now
+		app.status = ""
+	case .Not_Running:
+		set_status(app, true, tr(.Not_Running_Retry))
+	case .Failed:
+		set_status(app, true, tr(.Load_Failed), job.name)
+	}
+	delete(job.name)
+	free(job)
+	app.job = nil
+}
+
+// While starting: done once the poller sees it running; fails if it exits with an error or takes too long.
+@(private = "file")
+check_start :: proc(app: ^App) {
+	if !app.starting do return
+	if app.running {
+		app.starting = false
+		set_status(app, false, tr(.Started))
+		return
+	}
+	// A clean exit can mean it handed off to another instance, so only an error code counts as failure.
+	if state, err := os.process_wait(app.start_proc, 0); err == nil && state.exited && state.exit_code != 0 {
+		app.starting = false
+		set_status(app, true, tr(.Start_Exited), state.exit_code)
+		return
+	}
+	if app.now - app.start_time > START_TIMEOUT {
+		app.starting = false
+		set_status(app, true, tr(.Start_Timeout))
+	}
+}
+
+// Type-ahead: the next name after `from` (wrapping) that starts with c, ignoring case; -1 if none.
+next_match :: proc(list: []string, from: int, c: rune) -> int {
+	target := unicode.to_lower(c)
+	for step in 1 ..= len(list) {
+		i := (from + step) %% len(list)
+		first, _ := utf8.decode_rune_in_string(list[i])
+		if unicode.to_lower(first) == target do return i
+	}
+	return -1
+}
+
+index_of :: proc(list: []string, s: string) -> int {
+	for item, i in list do if item == s do return i
+	return -1
+}
