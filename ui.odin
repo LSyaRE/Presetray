@@ -198,6 +198,28 @@ text_field :: proc(font: rl.Font, r: rl.Rectangle, f: ^Text_Field, placeholder: 
 	rl.EndScissorMode()
 }
 
+// Which slider the mouse is dragging (an id the caller picks), or -1.
+slider_drag := -1
+
+// A horizontal slider: a press on it starts a drag that follows the mouse until release, even
+// outside. Returns the value under the mouse while dragging.
+slider :: proc(id: int, r: rl.Rectangle, value, lo, hi: f64) -> (new_value: f64, changed: bool) {
+	m := mouse()
+	if rl.IsMouseButtonPressed(.LEFT) && rl.CheckCollisionPointRec(m, {r.x - 8, r.y - 10, r.width + 16, r.height + 20}) do slider_drag = id
+	if slider_drag == id && !rl.IsMouseButtonDown(.LEFT) do slider_drag = -1
+	dragging := slider_drag == id && !input_blocked
+
+	t := f32(clamp((value - lo) / (hi - lo), 0, 1))
+	cy := r.y + r.height / 2
+	rl.DrawRectangleRounded({r.x, cy - 2, r.width, 4}, 1, 4, DIVIDER)
+	rl.DrawRectangleRounded({r.x, cy - 2, r.width * t, 4}, 1, 4, ACCENT)
+	rl.DrawCircleV({r.x + r.width * t, cy}, dragging ? 9 : 7, dragging ? rl.Color{120, 214, 186, 255} : ACCENT)
+	if !dragging do return value, false
+	nt := f64(clamp((m.x - r.x) / r.width, 0, 1))
+	new_value = lo + nt * (hi - lo)
+	return new_value, new_value != value
+}
+
 TOGGLE_W :: 36
 CHIP_H   :: 24
 

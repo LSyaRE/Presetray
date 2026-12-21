@@ -4,6 +4,7 @@ package main
 // It reads the clock from App.now, set by the main loop, so it can be tested without a window.
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -54,6 +55,8 @@ Editor :: struct {
 	original:        []Effect, // as opened, for the unsaved-changes check
 	mtime:           time.Time, // the file's, when opened
 	confirm_discard: bool, // the "Discard changes?" dialog is open
+	values:          map[string]f64, // settings in the file, "<effect key>/<setting>"; keys owned
+	changed:         map[string]f64, // settings changed here, same keys; keys owned
 }
 
 MOST_USED_MAX :: 5
@@ -90,6 +93,7 @@ Action :: union {
 	Move_Effect,
 	Add_Effect,
 	Remove_Effect,
+	Set_Param,
 	Save_Editor,
 	Close_Editor,
 	Cancel_Discard,
@@ -133,6 +137,10 @@ Add_Effect :: struct {
 }
 Remove_Effect :: struct {
 	index: int,
+}
+Set_Param :: struct {
+	effect_key, param: string, // "bass_enhancer#0", "amount"
+	value:             f64, // booleans as 0 or 1; clamped to the setting's range here
 }
 Save_Editor :: struct {}
 Close_Editor :: struct {
@@ -219,12 +227,15 @@ update :: proc(app: ^App, action: Action) {
 		name := presets[app.selected]
 		effects, ok := preset_effects(app.kind, name)
 		mtime, has_mtime := preset_mtime(app.kind, name)
-		if !ok || !has_mtime {
+		values, has_values := preset_param_values(app.kind, name)
+		if !ok || !has_mtime || !has_values {
 			effects_destroy(effects)
+			for k in values do delete(k)
+			delete(values)
 			set_status(app, true, tr(.Open_Failed), name)
 			return
 		}
-		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime}
+		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime, values = values}
 		for e in effects do append(&app.editor.effects, Effect{strings.clone(e.key), "", e.enabled})
 		for &e in app.editor.effects do e.id, _, _ = strings.partition(e.key, "#")
 		app.screen = .Editor
@@ -250,6 +261,23 @@ update :: proc(app: ^App, action: Action) {
 		if app.screen != .Editor || a.index < 0 || a.index >= len(app.editor.effects) do return
 		delete(app.editor.effects[a.index].key)
 		ordered_remove(&app.editor.effects, a.index)
+	case Set_Param:
+		if app.screen != .Editor do return
+		id, _, _ := strings.partition(a.effect_key, "#")
+		info := param_info(id, a.param) or_break
+		value := clamp(a.value, info.min, info.max)
+		if info.type != .Float do value = math.round(value)
+		key := fmt.tprintf("%s/%s", a.effect_key, a.param)
+		original, in_file := app.editor.values[key]
+		if !in_file do original = info.default
+		if value == original {
+			// Back to what the file has: no longer a change.
+			if old, _, found := delete_key_entry(&app.editor.changed, key); found do delete(old)
+		} else if key in app.editor.changed {
+			app.editor.changed[key] = value
+		} else {
+			app.editor.changed[strings.clone(key)] = value
+		}
 	case Save_Editor:
 		if app.screen != .Editor do return
 		save_editor(app)
@@ -406,6 +434,21 @@ editor_name_problem :: proc(app: App) -> Maybe(Msg) {
 	return name_problem(name, app.presets[app.editor.kind])
 }
 
+// The value shown for a setting: changed here, else in the file, else EasyEffects' default.
+param_value :: proc(e: Editor, effect_key: string, info: Effect_Param) -> f64 {
+	key := fmt.tprintf("%s/%s", effect_key, info.key)
+	if v, ok := e.changed[key]; ok do return v
+	if v, ok := e.values[key]; ok do return v
+	return info.default
+}
+
+@(private = "file")
+delete_key_entry :: proc(m: ^map[string]f64, key: string) -> (old_key: string, value: f64, found: bool) {
+	if key not_in m do return
+	old_key, value = delete_key(m, key)
+	return old_key, value, true
+}
+
 // "compressor#N" with the lowest N used neither now nor when the preset was opened, so a re-added
 // effect starts from defaults instead of picking up the settings of the one removed (temp allocated).
 new_effect_key :: proc(e: Editor, id: string) -> string {
@@ -419,7 +462,7 @@ new_effect_key :: proc(e: Editor, id: string) -> string {
 }
 
 editor_dirty :: proc(e: Editor) -> bool {
-	if strings.trim_space(e.new_name) != e.name || len(e.effects) != len(e.original) do return true
+	if strings.trim_space(e.new_name) != e.name || len(e.effects) != len(e.original) || len(e.changed) > 0 do return true
 	for effect, i in e.effects {
 		if effect.key != e.original[i].key || effect.enabled != e.original[i].enabled do return true
 	}
@@ -434,6 +477,10 @@ close_editor :: proc(app: ^App) {
 	for effect in e.effects do delete(effect.key)
 	delete(e.effects)
 	effects_destroy(e.original)
+	for k in e.values do delete(k)
+	delete(e.values)
+	for k in e.changed do delete(k)
+	delete(e.changed)
 	app.editor = {}
 	app.screen = .Main
 }
@@ -455,7 +502,7 @@ save_editor :: proc(app: ^App) {
 		set_status(app, true, tr(.Changed_On_Disk), e.name)
 		return
 	}
-	result, err := save_preset_edit(e.kind, e.name, new_name, e.effects[:])
+	result, err := save_preset_edit(e.kind, e.name, new_name, e.effects[:], e.changed)
 	switch result {
 	case .Failed:
 		set_status(app, true, tr(.Save_Failed), e.name, err)

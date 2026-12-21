@@ -2,6 +2,7 @@ package main
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -124,6 +125,15 @@ duplicate_preset :: proc(kind: Kind, from, to: string) -> os.Error {
 	return write_new_preset(kind, to, data)
 }
 
+// The settings stored in a preset file; see parse_param_values.
+preset_param_values :: proc(kind: Kind, name: string) -> (map[string]f64, bool) {
+	dir, err := preset_dir(kind)
+	if err != nil do return nil, false
+	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+	if read_err != nil do return nil, false
+	return parse_param_values(data, kind)
+}
+
 // When the preset file last changed, to notice edits made elsewhere while the editor is open.
 preset_mtime :: proc(kind: Kind, name: string) -> (time.Time, bool) {
 	dir, err := preset_dir(kind)
@@ -143,11 +153,67 @@ EFFECT_IDS := [?]string {
 	"rnnoise", "speex", "stereo_tools", "voice_suppressor",
 }
 
+Param_Type :: enum {
+	Float,
+	Int,
+	Bool, // 0 or 1
+}
+
+// One setting an effect reads from a preset, with EasyEffects' own range and default. The table,
+// EFFECT_PARAMS, is generated from EasyEffects' sources by tools/gen_effect_params.py.
+Effect_Param :: struct {
+	effect:            string, // effect id: "bass_enhancer"
+	key:               string, // JSON key: "amount"
+	type:              Param_Type,
+	min, max, default: f64,
+}
+
+// The settings of one effect id, in EasyEffects' order (rows are grouped by effect).
+effect_params :: proc(id: string) -> []Effect_Param {
+	start := -1
+	for p, i in EFFECT_PARAMS {
+		if p.effect == id && start < 0 do start = i
+		if p.effect != id && start >= 0 do return EFFECT_PARAMS[start:i]
+	}
+	return EFFECT_PARAMS[start:] if start >= 0 else nil
+}
+
+param_info :: proc(id, key: string) -> (Effect_Param, bool) {
+	for p in effect_params(id) do if p.key == key do return p, true
+	return {}, false
+}
+
+// Every number and boolean set in a preset's effect objects, keyed "<effect key>/<setting>"
+// ("bass_enhancer#0/amount"), booleans as 0 or 1. Keys are allocated with `allocator`.
+parse_param_values :: proc(data: []byte, kind: Kind, allocator := context.allocator) -> (values: map[string]f64, ok: bool) {
+	root, err := json.parse(data, parse_integers = true, allocator = context.temp_allocator)
+	if err != nil do return nil, false
+	top := root.(json.Object) or_return
+	preset := top[KIND_NAME[kind]].(json.Object) or_return
+	values = make(map[string]f64, allocator = allocator)
+	for effect_key, v in preset {
+		settings := v.(json.Object) or_continue
+		for param, value in settings {
+			number: f64
+			#partial switch x in value {
+			case json.Float:   number = x
+			case json.Integer: number = f64(x)
+			case json.Boolean: number = x ? 1 : 0
+			case:              continue
+			}
+			values[strings.concatenate({effect_key, "/", param}, allocator)] = number
+		}
+	}
+	return values, true
+}
+
 // A preset file with a new effect list, order and on/off states (temp allocated). Every other key and
 // value is kept, number types included; only the order of keys changes (they come out sorted), which
 // EasyEffects doesn't mind. Removed effects lose their settings object; added ones get only
 // {"bypass": ...}, and EasyEffects fills every other setting with its default when it loads them.
-edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect) -> (out: []byte, ok: bool) {
+// `params` holds changed settings, keyed like parse_param_values; each is written with its type
+// from EFFECT_PARAMS, and those of removed effects are ignored.
+edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect, params: map[string]f64 = nil) -> (out: []byte, ok: bool) {
 	context.allocator = context.temp_allocator
 	root, err := json.parse(data, parse_integers = true)
 	if err != nil do return nil, false
@@ -167,6 +233,16 @@ edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect) -> (out: [
 		settings, is_obj := preset[e.key].(json.Object)
 		if !is_obj do settings = make(json.Object) // EasyEffects stops loading at an effect without one
 		settings["bypass"] = json.Boolean(!e.enabled)
+		for full_key, value in params {
+			effect_key, _, param := strings.partition(full_key, "/")
+			if effect_key != e.key do continue
+			info := param_info(e.id, param) or_continue
+			switch info.type {
+			case .Float: settings[param] = json.Float(value)
+			case .Int:   settings[param] = json.Integer(i64(math.round(value)))
+			case .Bool:  settings[param] = json.Boolean(value != 0)
+			}
+		}
 		preset[e.key] = settings // maps can move when they grow: store the copy back
 	}
 	preset["plugins_order"] = order
@@ -184,12 +260,12 @@ Save_Result :: enum {
 
 // Saves an edited preset, renamed if new_name differs. A rename writes the new file first and only
 // then moves the old one to the trash, so a failure never loses the preset.
-save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect) -> (Save_Result, os.Error) {
+save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect, params: map[string]f64 = nil) -> (Save_Result, os.Error) {
 	dir, err := preset_dir(kind)
 	if err != nil do return .Failed, err
 	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
 	if read_err != nil do return .Failed, read_err
-	out, ok := edit_preset_json(data, kind, effects)
+	out, ok := edit_preset_json(data, kind, effects, params)
 	if !ok do return .Failed, .Invalid_File
 	if new_name == name {
 		if write_err := write_new_file(dir, name, out, replace = true); write_err != nil do return .Failed, write_err

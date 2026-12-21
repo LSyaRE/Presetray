@@ -337,3 +337,77 @@ test_add_remove_effects :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(app.editor.effects), 1)
 	update(&app, Close_Editor{discard = true})
 }
+
+@(test)
+test_effect_params_table :: proc(t: ^testing.T) {
+	amount, ok := param_info("bass_enhancer", "amount")
+	testing.expect(t, ok)
+	testing.expect_value(t, amount, Effect_Param{"bass_enhancer", "amount", .Float, -100, 36, 0}) // EasyEffects' kcfg
+	testing.expect(t, len(effect_params("limiter")) > 0)
+	testing.expect_value(t, len(effect_params("no_such_effect")), 0)
+	set_language(.English)
+	defer set_language(.English)
+	for p in EFFECT_PARAMS {
+		testing.expectf(t, p.min < p.max && p.default >= p.min && p.default <= p.max, "%s.%s range", p.effect, p.key)
+		testing.expectf(t, param_label(p.key) != p.key, "%s has no label", p.key) // every key has a name
+	}
+}
+
+@(test)
+test_param_values_and_saving :: proc(t: ^testing.T) {
+	fixture := `{"output": {"plugins_order": ["bass_enhancer#0", "equalizer#0"],
+		"bass_enhancer#0": {"bypass": false, "amount": 6.0, "floor-active": true},
+		"equalizer#0": {"bypass": false, "num-bands": 32}}}`
+	values, ok := parse_param_values(transmute([]byte)fixture, .Output)
+	defer { for k in values do delete(k); delete(values) }
+	testing.expect(t, ok)
+	testing.expect_value(t, values["bass_enhancer#0/amount"], 6.0)
+	testing.expect_value(t, values["bass_enhancer#0/floor-active"], 1.0)
+	testing.expect_value(t, values["equalizer#0/num-bands"], 32.0)
+
+	changed := make(map[string]f64)
+	defer delete(changed)
+	changed["bass_enhancer#0/harmonics"] = 3.25
+	changed["equalizer#0/num-bands"] = 16
+	changed["equalizer#0/split-channels"] = 1
+	changed["gone#0/x"] = 1
+	effects := []Effect{{key = "bass_enhancer#0", id = "bass_enhancer", enabled = true}, {key = "equalizer#0", id = "equalizer", enabled = true}}
+	out, edited := edit_preset_json(transmute([]byte)fixture, .Output, effects, changed)
+	testing.expect(t, edited)
+	root, _ := json.parse(out, parse_integers = true, allocator = context.temp_allocator)
+	preset := root.(json.Object)["output"].(json.Object)
+	bass := preset["bass_enhancer#0"].(json.Object)
+	eq := preset["equalizer#0"].(json.Object)
+	testing.expect_value(t, bass["harmonics"].(json.Float), 3.25) // added
+	testing.expect_value(t, bass["amount"].(json.Float), 6.0) // untouched
+	testing.expect_value(t, eq["num-bands"].(json.Integer), 16) // Int stays an integer
+	testing.expect_value(t, eq["split-channels"].(json.Boolean), true) // Bool as a boolean
+	_, has_gone := preset["gone#0"]
+	testing.expect(t, !has_gone) // settings of effects not in the list are ignored
+}
+
+@(test)
+test_set_param :: proc(t: ^testing.T) {
+	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
+	app.screen = .Editor
+	app.editor = {name = strings.clone("X"), new_name = strings.clone("X")}
+	app.editor.values[strings.clone("bass_enhancer#0/amount")] = 6
+	append(&app.editor.effects, Effect{key = strings.clone("bass_enhancer#0"), id = "", enabled = true})
+	app.editor.original = make([]Effect, 1)
+	app.editor.original[0] = {key = strings.clone("bass_enhancer#0"), enabled = true}
+	for &e in app.editor.effects do e.id = "bass_enhancer"
+	amount, _ := param_info("bass_enhancer", "amount")
+
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 500}) // clamped to the range
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 36.0)
+	testing.expect(t, editor_dirty(app.editor))
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 6}) // back to the file's value: no change left
+	testing.expect_value(t, len(app.editor.changed), 0)
+	testing.expect(t, !editor_dirty(app.editor))
+	update(&app, Set_Param{"bass_enhancer#0", "no-such-setting", 1}) // unknown: ignored
+	testing.expect_value(t, len(app.editor.changed), 0)
+	harmonics, _ := param_info("bass_enhancer", "harmonics")
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", harmonics), 8.5) // not in the file: default
+	update(&app, Close_Editor{discard = true})
+}

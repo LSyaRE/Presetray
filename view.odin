@@ -28,6 +28,8 @@ Ui :: struct {
 	editor_scroll: f32,
 	picker_open:   bool, // the editor's "Add effect" list
 	picker_scroll: f32,
+	settings_for:  int, // index of the effect whose settings dialog is open, or -1
+	settings_scroll: f32,
 }
 
 SIDE_H   :: CHIP_H + 4 // the small buttons under Activate
@@ -40,6 +42,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		ui.screen = app.screen
 		if app.screen == .Editor {
 			field_set(&ui.editor_name, app.editor.name)
+			ui.settings_for = -1
 			ui.editor_scroll = 0
 		}
 	}

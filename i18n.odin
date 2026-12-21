@@ -100,6 +100,11 @@ Msg :: enum {
 	Editor_Keys_Hint,
 	Add_Effect_Button,
 	Add_Effect_Title,
+	Settings_Button,
+	Settings_Title,
+	Settings_Hint,
+	Defaults,
+	Done,
 	Refreshed,
 	Language_Saved,
 	Language_Save_Failed,
@@ -187,6 +192,11 @@ MESSAGES := [Lang][Msg]string {
 		.Editor_Keys_Hint     = "Enter to save, Esc to cancel",
 		.Add_Effect_Button    = "+ Add effect",
 		.Add_Effect_Title     = "Add effect",
+		.Settings_Button      = "Settings...",
+		.Settings_Title       = "%s settings",
+		.Settings_Hint        = "Saved with the preset; you'll hear them after Save.",
+		.Defaults             = "Defaults",
+		.Done                 = "Done",
 		.Refreshed            = "Preset list refreshed.",
 		.Language_Saved       = "Language saved.",
 		.Language_Save_Failed = "Couldn't save the language: %v",
@@ -271,6 +281,11 @@ MESSAGES := [Lang][Msg]string {
 		.Editor_Keys_Hint     = "Intro: guardar · Esc: cancelar",
 		.Add_Effect_Button    = "+ Añadir efecto",
 		.Add_Effect_Title     = "Añadir efecto",
+		.Settings_Button      = "Ajustes...",
+		.Settings_Title       = "Ajustes de %s",
+		.Settings_Hint        = "Se guardan con el preajuste; los oirás después de Guardar.",
+		.Defaults             = "Predeterminados",
+		.Done                 = "Listo",
 		.Refreshed            = "Lista de preajustes actualizada.",
 		.Language_Saved       = "Idioma guardado.",
 		.Language_Save_Failed = "No se pudo guardar el idioma: %v",
@@ -399,6 +414,208 @@ effect_label :: proc(id: string) -> string {
 	case:
 		label, _ := strings.replace_all(id, "_", " ", context.temp_allocator)
 		return label
+	}
+	return es if lang == .Spanish else en
+}
+
+// Display name of a preset setting key ("input-gain"). Covers every key in EFFECT_PARAMS; a key added
+// there without a case here shows as written.
+param_label :: proc(key: string) -> string {
+	en, es: string
+	switch key {
+	case "adaptive-intensity": en, es = "Adaptive intensity", "Intensidad adaptativa"
+	case "alr": en, es = "Automatic level", "Nivel automático"
+	case "alr-attack": en, es = "Level attack", "Ataque del nivel"
+	case "alr-knee": en, es = "Level knee", "Rodilla del nivel"
+	case "alr-knee-smooth": en, es = "Level knee smoothing", "Suavizado de la rodilla"
+	case "alr-release": en, es = "Level release", "Liberación del nivel"
+	case "amount": en, es = "Amount", "Cantidad"
+	case "anti-alias": en, es = "Anti alias", "Antialias"
+	case "anti-aliasing": en, es = "Anti aliasing", "Antialiasing"
+	case "attack": en, es = "Attack", "Ataque"
+	case "attenuation-limit": en, es = "Attenuation limit", "Límite de atenuación"
+	case "autogain": en, es = "Autogain", "Ganancia automática"
+	case "balance": en, es = "Balance", "Balance"
+	case "balance-in": en, es = "Balance in", "Balance de entrada"
+	case "balance-out": en, es = "Balance out", "Balance de salida"
+	case "bass-cut": en, es = "Bass cut", "Corte de graves"
+	case "bend-range": en, es = "Bend range", "Rango de inflexión"
+	case "bias": en, es = "Bias", "Sesgo"
+	case "bit-reduction": en, es = "Bit reduction", "Reducción de bits"
+	case "blend": en, es = "Blend", "Mezcla"
+	case "boost-amount": en, es = "Boost amount", "Cantidad de realce"
+	case "boost-threshold": en, es = "Boost threshold", "Umbral de realce"
+	case "ceil": en, es = "Ceiling", "Techo"
+	case "ceil-active": en, es = "Ceiling on", "Techo activo"
+	case "centimeters-l": en, es = "Centimeters left", "Centímetros izquierda"
+	case "centimeters-r": en, es = "Centimeters right", "Centímetros derecha"
+	case "cents": en, es = "Cents", "Centésimas"
+	case "channel-filter": en, es = "Channel filter", "Filtro de canal"
+	case "chord": en, es = "Chord", "Acorde"
+	case "chord-mode": en, es = "Chord mode", "Modo acorde"
+	case "clipping": en, es = "Clipping", "Recorte"
+	case "clipping-range": en, es = "Clipping range", "Rango de recorte"
+	case "compensate": en, es = "Compensate", "Compensar"
+	case "correction": en, es = "Correction", "Corrección"
+	case "correlation": en, es = "Correlation", "Correlación"
+	case "curve-threshold": en, es = "Curve threshold", "Umbral de la curva"
+	case "curve-zone": en, es = "Curve zone", "Zona de la curva"
+	case "dc": en, es = "DC offset", "Desplazamiento DC"
+	case "decay-db": en, es = "Decay (dB)", "Caída (dB)"
+	case "decay-time": en, es = "Decay time", "Tiempo de caída"
+	case "delay": en, es = "Delay", "Retardo"
+	case "delay-us": en, es = "Delay (microseconds)", "Retardo (microsegundos)"
+	case "diffusion": en, es = "Diffusion", "Difusión"
+	case "dry": en, es = "Dry", "Seco"
+	case "dry-l": en, es = "Dry left", "Seco izquierda"
+	case "dry-r": en, es = "Dry right", "Seco derecha"
+	case "dry-wet": en, es = "Dry/wet", "Seco/procesado"
+	case "dry-wet-balance": en, es = "Dry/wet balance", "Balance seco/procesado"
+	case "enable-agc": en, es = "Automatic gain control", "Control automático de ganancia"
+	case "enable-denoise": en, es = "Noise reduction", "Reducción de ruido"
+	case "enable-dereverb": en, es = "Reverb reduction", "Reducción de reverberación"
+	case "enable-vad": en, es = "Voice activity detection", "Detección de voz"
+	case "f1-freq": en, es = "Filter 1 frequency", "Frecuencia del filtro 1"
+	case "f1-level": en, es = "Filter 1 level", "Nivel del filtro 1"
+	case "f2-freq": en, es = "Filter 2 frequency", "Frecuencia del filtro 2"
+	case "f2-level": en, es = "Filter 2 level", "Nivel del filtro 2"
+	case "f2-q": en, es = "Filter 2 Q", "Q del filtro 2"
+	case "fast-mode": en, es = "Fast mode", "Modo rápido"
+	case "fcut": en, es = "Cutoff frequency", "Frecuencia de corte"
+	case "feed": en, es = "Feed", "Alimentación"
+	case "filter": en, es = "Filter", "Filtro"
+	case "fixed-quantum": en, es = "Fixed quantum", "Cuanto fijo"
+	case "floor": en, es = "Floor", "Suelo"
+	case "floor-active": en, es = "Floor on", "Suelo activo"
+	case "force-silence": en, es = "Force silence", "Forzar silencio"
+	case "freq-end": en, es = "End frequency", "Frecuencia final"
+	case "freq-start": en, es = "Start frequency", "Frecuencia inicial"
+	case "frequency": en, es = "Frequency", "Frecuencia"
+	case "gain": en, es = "Gain", "Ganancia"
+	case "gain-boost": en, es = "Gain boost", "Realce de ganancia"
+	case "gain-left": en, es = "Gain left", "Ganancia izquierda"
+	case "gain-right": en, es = "Gain right", "Ganancia derecha"
+	case "harmonics": en, es = "Harmonics", "Armónicos"
+	case "hf-damp": en, es = "High-frequency damping", "Amortiguación de agudos"
+	case "hold": en, es = "Hold", "Retención"
+	case "hpf-frequency": en, es = "High-pass frequency", "Frecuencia del paso alto"
+	case "hysteresis": en, es = "Hysteresis", "Histéresis"
+	case "hysteresis-threshold": en, es = "Hysteresis threshold", "Umbral de histéresis"
+	case "hysteresis-zone": en, es = "Hysteresis zone", "Zona de histéresis"
+	case "input-gain": en, es = "Input gain", "Ganancia de entrada"
+	case "input-to-link": en, es = "Input to link", "Entrada a enlace"
+	case "input-to-sidechain": en, es = "Input to sidechain", "Entrada a sidechain"
+	case "interval-left": en, es = "Interval left", "Intervalo izquierda"
+	case "interval-right": en, es = "Interval right", "Intervalo derecha"
+	case "invert-phase-l": en, es = "Invert left phase", "Invertir fase izquierda"
+	case "invert-phase-r": en, es = "Invert right phase", "Invertir fase derecha"
+	case "inverted-mode": en, es = "Inverted mode", "Modo invertido"
+	case "ir-width": en, es = "Impulse width", "Ancho del impulso"
+	case "knee": en, es = "Knee", "Rodilla"
+	case "laxity": en, es = "Laxity", "Laxitud"
+	case "lfo-active": en, es = "LFO on", "LFO activo"
+	case "lfo-range": en, es = "LFO range", "Rango del LFO"
+	case "lfo-rate": en, es = "LFO rate", "Velocidad del LFO"
+	case "link": en, es = "Link", "Enlace"
+	case "link-to-input": en, es = "Link to input", "Enlace a entrada"
+	case "link-to-sidechain": en, es = "Link to sidechain", "Enlace a sidechain"
+	case "lookahead": en, es = "Lookahead", "Anticipación"
+	case "loudness": en, es = "Loudness", "Sonoridad"
+	case "lpf-frequency": en, es = "Low-pass frequency", "Frecuencia del paso bajo"
+	case "makeup": en, es = "Makeup", "Ganancia de compensación"
+	case "max-df-processing-threshold": en, es = "Max DF processing threshold", "Umbral máximo de proceso DF"
+	case "max-erb-processing-threshold": en, es = "Max ERB processing threshold", "Umbral máximo de proceso ERB"
+	case "maximum-history": en, es = "Maximum history", "Historial máximo"
+	case "maximum-instantaneous-frequency": en, es = "Maximum instantaneous frequency", "Frecuencia instantánea máxima"
+	case "meters-l": en, es = "Meters left", "Metros izquierda"
+	case "meters-r": en, es = "Meters right", "Metros derecha"
+	case "middle-level": en, es = "Middle level", "Nivel central"
+	case "middle-panorama": en, es = "Middle panorama", "Panorama central"
+	case "min-processing-buffer": en, es = "Min processing buffer", "Búfer mínimo de proceso"
+	case "min-processing-threshold": en, es = "Min processing threshold", "Umbral mínimo de proceso"
+	case "minimum-kurtosis": en, es = "Minimum kurtosis", "Curtosis mínima"
+	case "mono-processing": en, es = "Mono processing", "Proceso en mono"
+	case "morph": en, es = "Morph", "Transformación"
+	case "mutel": en, es = "Mute left", "Silenciar izquierda"
+	case "muter": en, es = "Mute right", "Silenciar derecha"
+	case "noise-suppression": en, es = "Noise suppression", "Supresión de ruido"
+	case "note": en, es = "Note", "Nota"
+	case "note-a": en, es = "A", "La"
+	case "note-a-sharp": en, es = "A#", "La#"
+	case "note-b": en, es = "B", "Si"
+	case "note-c": en, es = "C", "Do"
+	case "note-c-sharp": en, es = "C#", "Do#"
+	case "note-d": en, es = "D", "Re"
+	case "note-d-sharp": en, es = "D#", "Re#"
+	case "note-e": en, es = "E", "Mi"
+	case "note-f": en, es = "F", "Fa"
+	case "note-f-sharp": en, es = "F#", "Fa#"
+	case "note-g": en, es = "G", "Sol"
+	case "note-g-sharp": en, es = "G#", "Sol#"
+	case "num-bands": en, es = "Number of bands", "Número de bandas"
+	case "octaves": en, es = "Octaves", "Octavas"
+	case "offset": en, es = "Offset", "Desplazamiento"
+	case "output": en, es = "Output", "Salida"
+	case "output-gain": en, es = "Output gain", "Ganancia de salida"
+	case "overlap-length": en, es = "Overlap length", "Longitud de solapamiento"
+	case "oversampling": en, es = "Oversampling", "Sobremuestreo"
+	case "oversampling-quality": en, es = "Oversampling quality", "Calidad del sobremuestreo"
+	case "phantom-center-only": en, es = "Phantom center only", "Solo centro fantasma"
+	case "phase-difference": en, es = "Phase difference", "Diferencia de fase"
+	case "phasel": en, es = "Invert left phase", "Invertir fase izquierda"
+	case "phaser": en, es = "Invert right phase", "Invertir fase derecha"
+	case "pitch-left": en, es = "Pitch left", "Tono izquierda"
+	case "pitch-mid": en, es = "Pitch (mid)", "Tono (centro)"
+	case "pitch-right": en, es = "Pitch right", "Tono derecha"
+	case "pitch-side": en, es = "Pitch (side)", "Tono (lateral)"
+	case "post-filter-beta": en, es = "Post-filter beta", "Beta del posfiltro"
+	case "predelay": en, es = "Predelay", "Prerretardo"
+	case "quality": en, es = "Quality", "Calidad"
+	case "quick-seek": en, es = "Quick seek", "Búsqueda rápida"
+	case "rate-difference": en, es = "Rate difference", "Diferencia de velocidad"
+	case "ratio": en, es = "Ratio", "Proporción"
+	case "reduction": en, es = "Reduction", "Reducción"
+	case "release": en, es = "Release", "Liberación"
+	case "release-threshold": en, es = "Release threshold", "Umbral de liberación"
+	case "sample-l": en, es = "Samples left", "Muestras izquierda"
+	case "sample-r": en, es = "Samples right", "Muestras derecha"
+	case "sample-reduction": en, es = "Sample reduction", "Reducción de muestras"
+	case "sc-level": en, es = "Sidechain level", "Nivel de sidechain"
+	case "sc-listen": en, es = "Listen to sidechain", "Escuchar sidechain"
+	case "scope": en, es = "Scope", "Alcance"
+	case "semitones": en, es = "Semitones", "Semitonos"
+	case "sequence-length": en, es = "Sequence length", "Longitud de secuencia"
+	case "side-balance": en, es = "Side balance", "Balance lateral"
+	case "side-level": en, es = "Side level", "Nivel lateral"
+	case "sidechain-preamp": en, es = "Sidechain preamp", "Preamplificador de sidechain"
+	case "sidechain-to-input": en, es = "Sidechain to input", "Sidechain a entrada"
+	case "sidechain-to-link": en, es = "Sidechain to link", "Sidechain a enlace"
+	case "silence-threshold": en, es = "Silence threshold", "Umbral de silencio"
+	case "softclip": en, es = "Softclip", "Recorte suave"
+	case "split-channels": en, es = "Split channels", "Canales separados"
+	case "stereo-base": en, es = "Stereo base", "Base estéreo"
+	case "stereo-link": en, es = "Stereo link", "Enlace estéreo"
+	case "stereo-phase": en, es = "Stereo phase", "Fase estéreo"
+	case "stereo-split": en, es = "Stereo split", "Estéreo dividido"
+	case "target": en, es = "Target", "Objetivo"
+	case "temperature-l": en, es = "Temperature left", "Temperatura izquierda"
+	case "temperature-r": en, es = "Temperature right", "Temperatura derecha"
+	case "tempo-difference": en, es = "Tempo difference", "Diferencia de tempo"
+	case "threshold": en, es = "Threshold", "Umbral"
+	case "time-l": en, es = "Time left", "Tiempo izquierda"
+	case "time-r": en, es = "Time right", "Tiempo derecha"
+	case "transition-band": en, es = "Transition band", "Banda de transición"
+	case "treble-cut": en, es = "Treble cut", "Corte de agudos"
+	case "tuning": en, es = "Tuning", "Afinación"
+	case "use-standard-model": en, es = "Use the standard model", "Usar el modelo estándar"
+	case "vad-thres": en, es = "Voice detection threshold", "Umbral de detección de voz"
+	case "volume": en, es = "Volume", "Volumen"
+	case "wet": en, es = "Wet", "Procesado"
+	case "wet-l": en, es = "Wet left", "Procesado izquierda"
+	case "wet-r": en, es = "Wet right", "Procesado derecha"
+	case "width": en, es = "Width", "Anchura"
+	case:
+		return key
 	}
 	return es if lang == .Spanish else en
 }

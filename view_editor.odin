@@ -4,6 +4,7 @@ package main
 // Like the main screen it only reads App and emits Actions.
 
 import "core:fmt"
+import "core:math"
 import rl "vendor:raylib"
 
 EDITOR_LIST_Y :: 204
@@ -17,6 +18,12 @@ editor_list_rect :: proc() -> rl.Rectangle {
 }
 
 editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	if ui.settings_for >= len(app.editor.effects) do ui.settings_for = -1 // its effect was removed
+	if ui.settings_for >= 0 {
+		if rl.IsKeyPressed(.ESCAPE) || rl.IsKeyPressed(.ENTER) do ui.settings_for = -1
+		for rl.GetCharPressed() != 0 {}
+		return
+	}
 	if ui.picker_open {
 		if rl.IsKeyPressed(.ESCAPE) do ui.picker_open = false
 		for rl.GetCharPressed() != 0 {}
@@ -37,7 +44,7 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	e := app.editor
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	input_blocked = e.confirm_discard || ui.picker_open
+	input_blocked = e.confirm_discard || ui.picker_open || ui.settings_for >= 0
 
 	text(fonts.title, tr(.Editor_Title), {PAD, PAD}, TEXT)
 	kind := tr(KIND_MSG[e.kind])
@@ -66,6 +73,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 
 	input_blocked = false
 	if ui.picker_open do draw_effect_picker(ui, fonts, out)
+	if ui.settings_for >= 0 && ui.settings_for < len(e.effects) do draw_settings_dialog(app, ui, fonts, out)
 	if e.confirm_discard {
 		inner := min(460, w - 2 * PAD) - 48
 		body := fmt.tprintf(tr(.Discard_Body), e.name)
@@ -122,7 +130,9 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		toggle_r := rl.Rectangle{right - on_w, row.y + 8, on_w, row.height - 16}
 		remove_r := rl.Rectangle{right - 30, row.y + 6, 30, row.height - 12}
 		toggle_r.x = remove_r.x - 16 - on_w
-		down_r := rl.Rectangle{toggle_r.x - 20 - 34, row.y + 6, 34, row.height - 12}
+		settings_w := max(90, measure(fonts.small, tr(.Settings_Button)) + 24)
+		settings_r := rl.Rectangle{toggle_r.x - 16 - settings_w, row.y + 6, settings_w, row.height - 12}
+		down_r := rl.Rectangle{settings_r.x - 12 - 34, row.y + 6, 34, row.height - 12}
 		up_r := rl.Rectangle{down_r.x - 6 - 34, down_r.y, 34, down_r.height}
 		name_w := up_r.x - 12 - (row.x + 44)
 		text(fonts.body, fit(fonts.body, label, name_w), {row.x + 44, cy}, effect.enabled ? TEXT : MUTED)
@@ -131,6 +141,12 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if arrow_button(down_r, false, i < len(effects) - 1) do append(out, Move_Effect{i, +1})
 		if toggle(fonts.small, toggle_r, tr(effect.enabled ? .On : .Off), effect.enabled) do append(out, Toggle_Effect{i})
 		if cross_button(remove_r) do append(out, Remove_Effect{i})
+		has_settings := len(effect_params(effect.id)) > 0
+		if button(fonts.small, settings_r, tr(.Settings_Button), enabled = has_settings) {
+			ui.settings_for = i
+			ui.settings_scroll = 0
+			slider_drag = -1
+		}
 	}
 }
 
@@ -139,6 +155,98 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 partition_instance :: proc(key: string) -> (id, instance: string, ok: bool) {
 	for c, i in key do if c == '#' do return key[:i], key[i + 1:], true
 	return key, "", false
+}
+
+// One effect's settings: a slider per number, a switch per yes/no setting, as in EasyEffects.
+// Changes are kept in the editor and written on Save.
+@(private = "file")
+draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	SLIDER_ROW_H :: 54
+	BOOL_ROW_H :: 38
+	effect := app.editor.effects[ui.settings_for]
+	params := effect_params(effect.id)
+	h := f32(rl.GetScreenHeight())
+	title_h := f32(fonts.body.baseSize) + 8
+	hint_h := f32(fonts.small.baseSize) * 1.4 + 10
+	content_h: f32
+	for p in params do content_h += p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
+	list_h := clamp(h - 2 * PAD - 24 - title_h - hint_h - 20 - 36 - 24, 60, min(content_h, 420))
+	box := dialog_box(title_h + hint_h + list_h)
+	x := box.x + 24
+	text(fonts.body, fit(fonts.body, fmt.tprintf(tr(.Settings_Title), effect_label(effect.id)), box.width - 48), {x, box.y + 24}, TEXT)
+	text(fonts.small, fit(fonts.small, tr(.Settings_Hint), box.width - 48), {x, box.y + 24 + title_h}, MUTED)
+
+	list := rl.Rectangle{x, box.y + 24 + title_h + hint_h, box.width - 48, list_h}
+	if rl.CheckCollisionPointRec(rl.GetMousePosition(), list) do ui.settings_scroll -= rl.GetMouseWheelMove() * SLIDER_ROW_H
+	ui.settings_scroll = clamp(ui.settings_scroll, 0, max(content_h - list_h, 0))
+	overflow := content_h > list_h
+	row_w := list.width - (overflow ? 16 : 0)
+
+	rl.BeginScissorMode(i32(list.x - 10), i32(list.y), i32(list.width + 20), i32(list.height))
+	y := list.y - ui.settings_scroll
+	for p, i in params {
+		row_h := f32(p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H)
+		defer y += row_h
+		if y + row_h < list.y || y > list.y + list.height do continue
+		// Only rows fully in view take the mouse.
+		saved := input_blocked
+		if y < list.y - 1 || y + row_h > list.y + list.height + 1 do input_blocked = true
+		defer input_blocked = saved
+
+		value := param_value(app.editor, effect.key, p)
+		label := fit(fonts.small, param_label(p.key), row_w - 110)
+		if p.type == .Bool {
+			text(fonts.small, label, {x, y + (row_h - f32(fonts.small.baseSize)) / 2}, TEXT)
+			on_w := TOGGLE_W + 10 + max(measure(fonts.small, tr(.On)), measure(fonts.small, tr(.Off)))
+			r := rl.Rectangle{x + row_w - on_w, y + 6, on_w, row_h - 12}
+			if toggle(fonts.small, r, tr(value != 0 ? .On : .Off), value != 0) do append(out, Set_Param{effect.key, p.key, value != 0 ? 0 : 1})
+			continue
+		}
+		shown := format_param(p, value)
+		text(fonts.small, label, {x, y + 6}, TEXT)
+		text(fonts.small, shown, {x + row_w - measure(fonts.small, shown), y + 6}, MUTED)
+		if v, changed := slider(i, {x + 8, y + 32, row_w - 16, 12}, value, p.min, p.max); changed {
+			append(out, Set_Param{effect.key, p.key, snap_param(p, v)})
+		}
+	}
+	rl.EndScissorMode()
+	if overflow {
+		thumb_h := max(list_h * list_h / content_h, 24)
+		thumb_y := list.y + (list_h - thumb_h) * ui.settings_scroll / (content_h - list_h)
+		rl.DrawRectangleRounded({list.x + list.width - 4, thumb_y, 4, thumb_h}, 1, 4, MUTED)
+	}
+
+	// Defaults on the left (resets this effect), Done on the right.
+	by := box.y + box.height - 24 - 36
+	defaults_w := max(130, measure(fonts.body, tr(.Defaults)) + 40)
+	if button(fonts.body, {x, by, defaults_w, 36}, tr(.Defaults)) {
+		for p in params do append(out, Set_Param{effect.key, p.key, p.default})
+	}
+	if button(fonts.body, {box.x + box.width - 24 - 110, by, 110, 36}, tr(.Done), primary = true) {
+		ui.settings_for = -1
+		slider_drag = -1
+	}
+}
+
+// Rounds a dragged value to a step that suits the range: whole numbers for Int, about 1/1000 of the
+// range otherwise, so values stay readable ("6.5", not "6.4983").
+@(private = "file")
+snap_param :: proc(p: Effect_Param, v: f64) -> f64 {
+	if p.type != .Float do return math.round(v)
+	step := param_step(p)
+	return math.round(v / step) * step
+}
+
+@(private = "file")
+param_step :: proc(p: Effect_Param) -> f64 {
+	return math.pow(10, math.floor(math.log10(p.max - p.min)) - 2)
+}
+
+@(private = "file")
+format_param :: proc(p: Effect_Param, v: f64) -> string {
+	if p.type != .Float do return fmt.tprintf("%d", int(math.round(v)))
+	decimals := clamp(-int(math.log10(param_step(p))), 0, 3)
+	return fmt.tprintf("%.*f", decimals, v)
 }
 
 // The editor's "Add effect" list: every effect EasyEffects can load, by display name. A click adds it.
