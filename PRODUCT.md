@@ -35,7 +35,7 @@ A small, focused manager just for presets. EasyEffects is still the audio engine
 
 - Confirmed: create, edit and delete presets.
 - The app edits files that belong to EasyEffects: it must never corrupt or silently lose a user's preset.
-- Built: one select per kind (output and input) with an Activate button, loading through `easyeffects -l <name>` on a background thread; the active preset comes from `easyeffects -a <output|input>`, polled every 2 s. When EasyEffects isn't running, the app says the active preset is unknown and offers Start EasyEffects (`easyeffects --service-mode --hide-window`). UI in English and Spanish, chosen in the app and saved to `~/.config/effects_arch/language`.
+- Built: one select per kind (output and input) with an Activate button, loading through `easyeffects -l <name>` on a background thread; the active preset comes from `easyeffects -a <output|input>`, polled every 2 s. When EasyEffects isn't running, the app says the active preset is unknown and offers Start EasyEffects (`easyeffects --service-mode --hide-window`). A header switch turns every effect on or off (EasyEffects' global bypass, `easyeffects -b`). UI in English and Spanish, chosen in the app and saved to `~/.config/effects_arch/language`.
 - Not built yet: creating, editing and deleting presets.
 - Undecided: editing autoload rules.
 

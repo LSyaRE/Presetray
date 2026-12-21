@@ -1,7 +1,8 @@
 package main
 
 // Background threads that talk to EasyEffects, so the window never waits on it:
-// the poller re-reads its state every POLL_INTERVAL, and each preset load runs on its own thread.
+// the poller re-reads its state every POLL_INTERVAL, and each command that changes EasyEffects
+// (load a preset, switch effects on or off) runs as a Job on its own thread.
 
 import "core:strings"
 import "core:sync"
@@ -9,8 +10,9 @@ import "core:thread"
 import "core:time"
 
 Engine_State :: struct {
-	running: bool,
-	active:  [Kind]string, // heap allocated; the receiver takes ownership
+	running:    bool,
+	effects_on: bool, // false while EasyEffects' global bypass is on
+	active:     [Kind]string, // heap allocated; the receiver takes ownership
 }
 
 // Re-reads EasyEffects' state off the UI thread: `easyeffects -a` takes ~160 ms.
@@ -76,9 +78,11 @@ poller_bump :: proc(p: ^Poller) {
 	sync.unlock(&p.mutex)
 }
 
-// Blocks for ~330 ms while EasyEffects runs: call it off the UI thread, except once at startup.
+// Blocks for ~500 ms while EasyEffects runs: call it off the UI thread, except once at startup.
 read_engine_state :: proc() -> (state: Engine_State) {
 	state.running = easyeffects_running()
+	state.effects_on = true // unknown while stopped; shown as on
+	if state.running do state.effects_on, _ = effects_enabled()
 	for kind in Kind {
 		name := ""
 		if state.running do name, _ = active_preset(kind)
@@ -87,37 +91,59 @@ read_engine_state :: proc() -> (state: Engine_State) {
 	return
 }
 
-Load_Result :: enum {
-	Loaded,
+Job_Kind :: enum {
+	Load, // load preset `name`
+	Set_Effects, // switch every effect on or off (`effects_on`)
+}
+
+Job_Result :: enum {
+	Done,
 	Not_Running,
 	Failed,
 }
 
-// One preset load on its own thread, so the window keeps drawing while EasyEffects works.
-Activation :: struct {
-	name:   string, // owned
-	result: Load_Result,
-	state:  Engine_State, // read right after the load; the receiver takes ownership
-	done:   bool, // written last; read with sync.atomic_load
+// One command on its own thread, so the window keeps drawing while EasyEffects works.
+Job :: struct {
+	kind:       Job_Kind,
+	name:       string, // owned; Load only
+	effects_on: bool, // Set_Effects only
+	result:     Job_Result,
+	state:      Engine_State, // read right after the command; the receiver takes ownership
+	done:       bool, // written last; read with sync.atomic_load
 }
 
-// Starts loading `name` (copied); poll job.done with sync.atomic_load, then free the job.
-activation_start :: proc(name: string) -> ^Activation {
-	job := new(Activation)
-	job.name = strings.clone(name)
-	thread.create_and_start_with_data(job, proc(job: rawptr) { activation_run((^Activation)(job)) }, self_cleanup = true)
-	return job
+// Starts the job on its own thread; poll job.done with sync.atomic_load, then job_destroy it.
+job_start :: proc(job: Job) -> ^Job {
+	j := new_clone(job)
+	j.name = strings.clone(job.name)
+	thread.create_and_start_with_data(j, proc(j: rawptr) { job_run((^Job)(j)) }, self_cleanup = true)
+	return j
+}
+
+job_destroy :: proc(job: ^Job) {
+	delete(job.name)
+	free(job)
 }
 
 @(private = "file")
-activation_run :: proc(job: ^Activation) {
-	// Without a running instance `easyeffects -l` would start one, so check first.
-	if !easyeffects_running() do job.result = .Not_Running
-	else if !load_preset(job.name) do job.result = .Failed
+job_run :: proc(job: ^Job) {
+	// Without a running instance any `easyeffects` command would start one, so check first.
+	if !easyeffects_running() {
+		job.result = .Not_Running
+	} else {
+		ok := load_preset(job.name) if job.kind == .Load else set_effects_enabled(job.effects_on)
+		if !ok do job.result = .Failed
+	}
 	job.state = read_engine_state()
-	// `easyeffects -l` exits 0 even for a name it doesn't know, so confirm the load took.
-	if job.result == .Loaded && job.state.active[.Output] != job.name && job.state.active[.Input] != job.name {
-		job.result = .Failed
+	// Exit codes aren't enough (`easyeffects -l` exits 0 even for a name it doesn't know),
+	// so confirm the change took.
+	if job.result == .Done {
+		switch job.kind {
+		case .Load:
+			if job.state.active[.Output] != job.name && job.state.active[.Input] != job.name do job.result = .Failed
+		case .Set_Effects:
+			if job.state.effects_on != job.effects_on do job.result = .Failed
+		}
 	}
 	free_all(context.temp_allocator)
 	sync.atomic_store(&job.done, true)

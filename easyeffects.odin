@@ -64,6 +64,26 @@ load_preset :: proc(name: string) -> bool {
 	return ok
 }
 
+// `easyeffects -b 3` prints 1 when the global bypass is on (effects off) and 2 when it's off.
+parse_bypass :: proc(out: string) -> (effects_on: bool, ok: bool) {
+	switch out {
+	case "1": return false, true
+	case "2": return true, true
+	}
+	return false, false
+}
+
+effects_enabled :: proc() -> (effects_on: bool, ok: bool) {
+	out := easyeffects("-b", "3") or_return
+	return parse_bypass(out)
+}
+
+// An explicit value rather than --bypass-toggle, so a double click can't land in the wrong state.
+set_effects_enabled :: proc(on: bool) -> bool {
+	_, ok := easyeffects("-b", on ? "2" : "1")
+	return ok
+}
+
 // Starts EasyEffects in the background with its window hidden. The caller owns the handle.
 start_easyeffects :: proc() -> (os.Process, os.Error) {
 	return os.process_start({command = {"easyeffects", "--service-mode", "--hide-window"}})

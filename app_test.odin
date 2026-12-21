@@ -71,3 +71,32 @@ test_update_select_and_activate_guards :: proc(t: ^testing.T) {
 	update(&app, Activate{}) // the selection is already the active preset
 	testing.expect(t, app.job == nil)
 }
+
+@(test)
+test_parse_bypass :: proc(t: ^testing.T) {
+	on, ok := parse_bypass("2")
+	testing.expect(t, ok && on)
+	on, ok = parse_bypass("1")
+	testing.expect(t, ok && !on)
+	_, ok = parse_bypass("")
+	testing.expect(t, !ok)
+	_, ok = parse_bypass("garbage")
+	testing.expect(t, !ok)
+}
+
+@(test)
+test_update_set_effects_guards :: proc(t: ^testing.T) {
+	app: App
+	app.effects_on = true
+	update(&app, Set_Effects{false}) // EasyEffects not running
+	testing.expect(t, app.job == nil && app.effects_on)
+
+	app.running = true
+	update(&app, Set_Effects{true}) // already on
+	testing.expect(t, app.job == nil)
+
+	busy: Job
+	app.job = &busy
+	update(&app, Set_Effects{false}) // another command in progress
+	testing.expect(t, app.job == &busy && app.effects_on)
+}

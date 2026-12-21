@@ -17,6 +17,7 @@ App :: struct {
 	presets:      [Kind][]string,
 	active:       [Kind]string,
 	running:      bool,
+	effects_on:   bool, // EasyEffects' global bypass is off
 	selected:     int,
 	now:          f64, // seconds, from the main loop
 	status_buf:   [256]u8,
@@ -27,7 +28,7 @@ App :: struct {
 	starting:     bool, // Start was clicked and EasyEffects isn't up yet
 	start_time:   f64,
 	start_proc:   os.Process,
-	job:          ^Activation, // preset load in progress
+	job:          ^Job, // EasyEffects command in progress
 	activated_at: f64, // when the last load succeeded, to highlight the result
 }
 
@@ -39,6 +40,7 @@ Action :: union {
 	Cycle_Language,
 	Activate,
 	Start,
+	Set_Effects,
 }
 
 Switch_Kind :: struct {
@@ -51,6 +53,9 @@ Refresh :: struct {}
 Cycle_Language :: struct {} // System -> English -> Spanish, saved
 Activate :: struct {} // load the selected preset
 Start :: struct {} // start EasyEffects
+Set_Effects :: struct {
+	on: bool, // switch every effect on or off (EasyEffects' global bypass)
+}
 
 app_init :: proc(app: ^App, poller: ^Poller) {
 	app.poller, app.activated_at = poller, -100
@@ -82,8 +87,13 @@ update :: proc(app: ^App, action: Action) {
 		if len(presets) == 0 || !app.running || app.job != nil do return
 		name := presets[app.selected]
 		if name == app.active[app.kind] do return
-		app.job = activation_start(name)
+		app.job = job_start({kind = .Load, name = name})
 		poller_bump(app.poller) // a poll from before the load would show the old preset
+	case Set_Effects:
+		if !app.running || app.job != nil || a.on == app.effects_on do return
+		app.effects_on = a.on // show it at once; the job's read puts it back if the command fails
+		app.job = job_start({kind = .Set_Effects, effects_on = a.on})
+		poller_bump(app.poller)
 	case Start:
 		if app.running || app.starting do return
 		p, err := start_easyeffects()
@@ -128,6 +138,7 @@ reload_presets :: proc(app: ^App) {
 @(private = "file")
 apply_engine :: proc(app: ^App, state: Engine_State) {
 	app.running = state.running
+	app.effects_on = state.effects_on
 	for kind in Kind {
 		delete(app.active[kind])
 		app.active[kind] = state.active[kind]
@@ -141,16 +152,16 @@ check_activation :: proc(app: ^App) {
 	poller_bump(app.poller) // polls that started during the load may predate it
 	apply_engine(app, job.state)
 	switch job.result {
-	case .Loaded:
-		app.activated_at = app.now
+	case .Done:
+		if job.kind == .Load do app.activated_at = app.now
 		app.status = ""
 	case .Not_Running:
 		set_status(app, true, tr(.Not_Running_Retry))
 	case .Failed:
-		set_status(app, true, tr(.Load_Failed), job.name)
+		if job.kind == .Load do set_status(app, true, tr(.Load_Failed), job.name)
+		else do set_status(app, true, tr(.Effects_Failed))
 	}
-	delete(job.name)
-	free(job)
+	job_destroy(job)
 	app.job = nil
 }
 

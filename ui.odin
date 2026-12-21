@@ -86,6 +86,29 @@ load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 	return {load(path, 30, codepoints[:]), load(path, 18, codepoints[:]), load(path, 15, codepoints[:])}
 }
 
+TOGGLE_W :: 36
+
+// Switch track + label inside r, vertically centred; returns true on the frame the click is released over it.
+toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled := true) -> bool {
+	hover := enabled && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	track := rl.Rectangle{r.x, r.y + (r.height - 20) / 2, TOGGLE_W, 20}
+	knob_x := on ? track.x + TOGGLE_W - 10 : track.x + 10
+	switch {
+	case !enabled:
+		rl.DrawRectangleRounded(track, 1, 8, DIVIDER)
+		rl.DrawCircleV({knob_x, track.y + 10}, 7, MUTED)
+	case on:
+		rl.DrawRectangleRounded(track, 1, 8, hover ? rl.Color{120, 214, 186, 255} : ACCENT)
+		rl.DrawCircleV({knob_x, track.y + 10}, 7, BG)
+	case:
+		rl.DrawRectangleRounded(track, 1, 8, FIELD)
+		rl.DrawRectangleRoundedLinesEx(track, 1, 8, 1, hover ? ACCENT : LINE)
+		rl.DrawCircleV({knob_x, track.y + 10}, 7, MUTED)
+	}
+	text(font, label, {r.x + TOGGLE_W + 10, r.y + (r.height - f32(font.baseSize)) / 2}, enabled ? TEXT : MUTED)
+	return hover && rl.IsMouseButtonReleased(.LEFT)
+}
+
 // Immediate-mode button: returns true on the frame the click is released over it.
 button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false) -> bool {
 	hover := enabled && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)

@@ -73,8 +73,18 @@ draw_header :: proc(app: App, fonts: Fonts, out: ^Actions) {
 	text(fonts.title, tr(.Title), {PAD, PAD}, TEXT)
 	engine := tr(app.running ? .Engine_Running : .Engine_Stopped)
 	engine_w := measure(fonts.small, engine)
-	rl.DrawCircleV({w - PAD - engine_w - 12, PAD + 15}, 4, app.running ? ACCENT : ERROR)
+	dot_x := w - PAD - engine_w - 12
+	rl.DrawCircleV({dot_x, PAD + 15}, 4, app.running ? ACCENT : ERROR)
 	text(fonts.small, engine, {w - PAD - engine_w, PAD + 7}, MUTED)
+
+	// Every effect on or off. Greyed out with the last known state while EasyEffects is down or busy.
+	label := tr(app.effects_on ? .Effects_On : .Effects_Off)
+	// Room for the longer label, so the switch doesn't shift when its label changes.
+	toggle_w := TOGGLE_W + 10 + max(measure(fonts.small, tr(.Effects_On)), measure(fonts.small, tr(.Effects_Off)))
+	r := rl.Rectangle{dot_x - 24 - toggle_w, PAD + 3, toggle_w, 24}
+	if toggle(fonts.small, r, label, app.effects_on, enabled = app.running && app.job == nil) {
+		append(out, Set_Effects{!app.effects_on})
+	}
 
 	for kind, i in Kind {
 		if button(fonts.body, {PAD + f32(i) * 110, 84, 110, 32}, tr(KIND_MSG[kind]), selected = kind == app.kind) {
@@ -121,8 +131,10 @@ draw_select :: proc(app: App, ui: ^Ui, fonts: Fonts) {
 draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, LIST_Y, PRIMARY_W, SELECT_H}
 	switch {
-	case app.job != nil:
+	case app.job != nil && app.job.kind == .Load:
 		button(fonts.body, r, tr(.Activating), enabled = false)
+	case app.job != nil: // switching effects: nothing to activate until it's done
+		button(fonts.body, r, tr(.Activate), enabled = false)
 	case app.starting:
 		button(fonts.body, r, tr(.Starting_Short), enabled = false)
 	case !app.running:
@@ -152,7 +164,10 @@ draw_active_line :: proc(app: App, fonts: Fonts) {
 		// Accent for a moment after a load, so the result shows where the user is looking.
 		just := app.now - app.activated_at < 2.5
 		// Kept to the select's width, so the open dropdown fully covers it.
-		line := fit(fonts.body, fmt.tprintf(tr(.Active_Preset), active), select_rect().width - 16)
+		line := fmt.tprintf(tr(.Active_Preset), active)
+		// Says so when effects are off, so silence isn't mistaken for a broken preset.
+		if !app.effects_on do line = fmt.tprintf("%s · %s", line, tr(.Effects_Off_Note))
+		line = fit(fonts.body, line, select_rect().width - 16)
 		text(fonts.body, line, {PAD + 16, y}, just ? ACCENT : TEXT)
 	case:
 		text(fonts.body, tr(.No_Active), {PAD, y}, MUTED)
