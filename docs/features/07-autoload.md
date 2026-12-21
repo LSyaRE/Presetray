@@ -51,3 +51,32 @@ EasyEffects already does this; effects_arch only edits its rules.
 
 A rule made in effects_arch shows up in EasyEffects' own autoload screen, and plugging the device in
 loads the preset.
+
+## Status
+
+Built on 2026-12-21. The format was read in EasyEffects 8.3.3's source (`presets_autoload_manager.cpp`):
+one file per rule, `autoload/<output|input>/<device name>:<route>.json` (a "/" in the route becomes
+"_" in the file name), with `device`, `device-description`, `device-profile` (the route) and
+`preset-name`. The route is the description of the device's active PipeWire route (port), the same
+text `pactl` shows as a port's description ("Headphones", or in this Spanish session "Auriculares").
+EasyEffects reads the file when a device connects or changes route, so new rules work without
+restarting it.
+
+- `audio_devices.odin` (new adapter): `list_audio_devices` / `parse_pactl_devices` from
+  `pactl -f json list sinks|sources`, without EasyEffects' own devices and monitors.
+- `easyeffects.odin`: `list_autoload_rules`, `parse_autoload_rule`, `write_autoload_rule` (temporary
+  file + rename), `trash_autoload_rule`, `autoload_file_name`.
+- `app.odin`: `Screen.Autoload`, `Autoload_Row`, `autoload_rows` (every port of every connected device,
+  then rules for unplugged devices), actions `Open_Autoload`, `Close_Autoload`, `Set_Rule`.
+- `view_autoload.odin` (new): Output/Input tabs, one row per port with a button showing its preset (or
+  "No rule", or "Missing: X" when the preset was deleted) that opens a preset list. The list dialog is
+  now a shared `list_picker` in `view.odin`, also used by the editor's "Add effect".
+
+Differences from the plan: no per-rule on/off switch (EasyEffects has none; "No rule" removes it); the
+fallback preset is not editable here, because it lives in `easyeffectsrc`, which EasyEffects rewrites
+while running; the device list runs `pactl` on the UI thread (~20 ms, only when the screen opens or
+refreshes; marked `shortcut:`).
+
+Checked on this machine: the screen lists the HDMI output and the built-in card's two ports; a rule
+for "Auriculares" -> Bass was written exactly in EasyEffects' format and then moved to the trash with
+"No rule". Checked in the app on 2026-12-21.

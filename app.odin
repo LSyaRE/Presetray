@@ -39,11 +39,20 @@ App :: struct {
 	most_used:      [Kind][]string, // EasyEffects' most-used presets that still exist, up to MOST_USED_MAX
 	screen:         Screen,
 	editor:         Editor, // valid while screen == .Editor
+	autoload:       [dynamic]Autoload_Row, // for app.kind, while screen == .Autoload
 }
 
 Screen :: enum {
 	Main,
 	Editor,
+	Autoload,
+}
+
+// One line of the autoload screen: a device's port and the preset EasyEffects loads for it.
+Autoload_Row :: struct {
+	device, description, route: string, // owned
+	preset:                     string, // owned; "" when there's no rule
+	connected:                  bool, // false: a rule for a device that isn't plugged in now
 }
 
 // A preset being edited: a working copy of its name and effects, saved only on Save.
@@ -97,6 +106,9 @@ Action :: union {
 	Save_Editor,
 	Close_Editor,
 	Cancel_Discard,
+	Open_Autoload,
+	Close_Autoload,
+	Set_Rule,
 }
 
 Switch_Kind :: struct {
@@ -147,6 +159,12 @@ Close_Editor :: struct {
 	discard: bool, // false: asks first if there are unsaved changes
 }
 Cancel_Discard :: struct {}
+Open_Autoload :: struct {}
+Close_Autoload :: struct {}
+Set_Rule :: struct {
+	row:    int,
+	preset: string, // "" removes the rule
+}
 
 app_init :: proc(app: ^App, poller: ^Poller) {
 	app.poller, app.activated_at = poller, -100
@@ -164,12 +182,14 @@ update :: proc(app: ^App, action: Action) {
 		app.status = "" // a message about the other tab would be misleading here
 		app.kind = a.kind
 		app.selected = max(index_of(app.presets[a.kind], app.active[a.kind]), 0)
+		if app.screen == .Autoload do load_autoload(app)
 	case Select:
 		if a.index >= 0 && a.index < len(app.presets[app.kind]) do app.selected = a.index
 	case Refresh:
 		reload_presets(app)
 		if app.poller != nil do poller_refresh(app.poller) // EasyEffects' state comes from the poller
 		set_status(app, false, tr(.Refreshed))
+		if app.screen == .Autoload do load_autoload(app)
 	case Cycle_Language:
 		next := Language_Setting((int(language) + 1) % len(Language_Setting))
 		set_language(next)
@@ -290,6 +310,35 @@ update :: proc(app: ^App, action: Action) {
 		close_editor(app)
 	case Cancel_Discard:
 		app.editor.confirm_discard = false
+	case Open_Autoload:
+		if app.screen != .Main do return
+		app.screen = .Autoload
+		app.status = ""
+		load_autoload(app)
+	case Close_Autoload:
+		if app.screen != .Autoload do return
+		free_autoload(app)
+		app.screen = .Main
+	case Set_Rule:
+		if app.screen != .Autoload || a.row < 0 || a.row >= len(app.autoload) do return
+		row := app.autoload[a.row]
+		if a.preset == row.preset do return
+		label := row.route if row.route != "" else row.description
+		if a.preset == "" {
+			if !trash_autoload_rule(app.kind, row.device, row.route) {
+				set_status(app, true, tr(.Rule_Failed), label)
+				return
+			}
+			set_status(app, false, tr(.Rule_Removed), label)
+		} else {
+			err := write_autoload_rule(app.kind, {row.device, row.description, row.route, a.preset})
+			if err != nil {
+				set_status(app, true, tr(.Rule_Failed), label)
+				return
+			}
+			set_status(app, false, tr(.Rule_Saved), label, a.preset)
+		}
+		load_autoload(app)
 	case Start:
 		if app.running || app.starting do return
 		p, err := start_easyeffects()
@@ -432,6 +481,48 @@ editor_name_problem :: proc(app: App) -> Maybe(Msg) {
 	name := strings.trim_space(app.editor.new_name)
 	if name == app.editor.name do return nil
 	return name_problem(name, app.presets[app.editor.kind])
+}
+
+// The autoload screen's rows: every port of every connected device, with its rule if there is one,
+// then the rules for devices that aren't connected (temp allocated).
+autoload_rows :: proc(devices: []Audio_Device, rules: []Autoload_Rule) -> []Autoload_Row {
+	rows := make([dynamic]Autoload_Row, context.temp_allocator)
+	used := make([]bool, len(rules), context.temp_allocator)
+	for d in devices {
+		routes := d.routes if len(d.routes) > 0 else []string{""}
+		for route in routes {
+			preset := ""
+			for r, i in rules do if r.device == d.name && r.route == route {
+				preset, used[i] = r.preset, true
+			}
+			append(&rows, Autoload_Row{d.name, d.description, route, preset, true})
+		}
+	}
+	for r, i in rules do if !used[i] {
+		append(&rows, Autoload_Row{r.device, r.description, r.route, r.preset, false})
+	}
+	return rows[:]
+}
+
+@(private = "file")
+load_autoload :: proc(app: ^App) {
+	free_autoload(app)
+	devices, ok := list_audio_devices(app.kind)
+	if !ok do set_status(app, true, tr(.Devices_Failed))
+	for row in autoload_rows(devices, list_autoload_rules(app.kind)) {
+		append(&app.autoload, Autoload_Row{strings.clone(row.device), strings.clone(row.description), strings.clone(row.route), strings.clone(row.preset), row.connected})
+	}
+}
+
+@(private = "file")
+free_autoload :: proc(app: ^App) {
+	for row in app.autoload {
+		delete(row.device)
+		delete(row.description)
+		delete(row.route)
+		delete(row.preset)
+	}
+	clear(&app.autoload)
 }
 
 // The value shown for a setting: changed here, else in the file, else EasyEffects' default.

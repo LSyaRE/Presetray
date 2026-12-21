@@ -30,9 +30,13 @@ Ui :: struct {
 	picker_scroll: f32,
 	settings_for:  int, // index of the effect whose settings dialog is open, or -1
 	settings_scroll: f32,
+	rule_picker:   int, // autoload row whose preset list is open, or -1
+	autoload_scroll: f32, // the preset list
+	rules_scroll:  f32, // the autoload rows
 }
 
 SIDE_H   :: CHIP_H + 4 // the small buttons under Activate
+AUTOLOAD_W :: 170 // the footer's Autoload button; fits "Carga automática..."
 SIDE_GAP :: 6
 
 Actions :: [dynamic]Action
@@ -45,9 +49,15 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			ui.settings_for = -1
 			ui.editor_scroll = 0
 		}
+		ui.rule_picker, ui.autoload_scroll, ui.rules_scroll = -1, 0, 0
 	}
-	if app.screen == .Editor {
+	switch app.screen {
+	case .Main:
+	case .Editor:
 		editor_keys(app, ui, out)
+		return
+	case .Autoload:
+		autoload_keys(app, ui, out)
 		return
 	}
 	// Fill the field when the name dialog opens, before this frame's typing reaches it.
@@ -99,8 +109,13 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 }
 
 draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
-	if app.screen == .Editor {
+	switch app.screen {
+	case .Main:
+	case .Editor:
 		draw_editor(app, ui, fonts, out)
+		return
+	case .Autoload:
+		draw_autoload(app, ui, fonts, out)
 		return
 	}
 	if app.kind != ui.kind {
@@ -129,7 +144,9 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		draw_most_used(app, ui^, fonts, out)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
-	draw_footer(app, fonts)
+	draw_footer(app, fonts, reserve = AUTOLOAD_W + 8)
+	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	if button(fonts.small, {w - PAD - AUTOLOAD_W, h - FOOTER_H + 10, AUTOLOAD_W, SIDE_H}, tr(.Autoload_Button), enabled = !ui.open) do append(out, Open_Autoload{})
 	input_blocked = false
 	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
 	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
@@ -170,6 +187,49 @@ dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled 
 	cancel_r := rl.Rectangle{ok_r.x - 8 - cw, ok_r.y, cw, 36}
 	cancel = button(fonts.body, cancel_r, cancel_text)
 	ok = button(fonts.body, ok_r, action, enabled = enabled, primary = !danger, danger = danger)
+	return
+}
+
+// A dialog with a scrolling list to pick one item from; `muted` items (if given) are drawn dimmer.
+// Returns the index clicked, or -1, and whether Cancel was pressed.
+list_picker :: proc(scroll: ^f32, fonts: Fonts, title: string, items: []string, muted: []bool = nil) -> (picked: int, cancel: bool) {
+	PICK_ROW_H :: 34
+	picked = -1
+	h := f32(rl.GetScreenHeight())
+	title_h := f32(fonts.body.baseSize) + 14
+	list_h := clamp(h - 2 * PAD - 24 - title_h - 20 - 36 - 24, PICK_ROW_H * 2, PICK_ROW_H * 8)
+	list_h = min(list_h, f32(len(items) * PICK_ROW_H))
+	box := dialog_box(title_h + list_h)
+	text(fonts.body, fit(fonts.body, title, box.width - 48), {box.x + 24, box.y + 24}, TEXT)
+
+	list := rl.Rectangle{box.x + 24, box.y + 24 + title_h, box.width - 48, list_h}
+	content_h := f32(len(items) * PICK_ROW_H)
+	m := rl.GetMousePosition()
+	in_list := rl.CheckCollisionPointRec(m, list)
+	if in_list do scroll^ -= rl.GetMouseWheelMove() * PICK_ROW_H
+	scroll^ = clamp(scroll^, 0, max(content_h - list_h, 0))
+
+	rl.DrawRectangleRec(list, BG)
+	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
+	for item, i in items {
+		row := rl.Rectangle{list.x, list.y + f32(i * PICK_ROW_H) - scroll^, list.width - 10, PICK_ROW_H}
+		if row.y + row.height < list.y || row.y > list.y + list.height do continue
+		hovered := in_list && rl.CheckCollisionPointRec(m, row)
+		if hovered do rl.DrawRectangleRec(row, ROW_HOVER)
+		dim := muted != nil && muted[i]
+		text(fonts.body, fit(fonts.body, item, row.width - 24), {row.x + 12, row.y + (PICK_ROW_H - f32(fonts.body.baseSize)) / 2}, dim ? MUTED : TEXT)
+		if hovered && rl.IsMouseButtonReleased(.LEFT) do picked = i
+	}
+	rl.EndScissorMode()
+	if content_h > list_h {
+		thumb_h := max(list_h * list_h / content_h, 24)
+		thumb_y := list.y + (list_h - thumb_h) * scroll^ / (content_h - list_h)
+		rl.DrawRectangleRounded({list.x + list.width - 6, thumb_y + 2, 4, thumb_h - 4}, 1, 4, MUTED)
+	}
+	rl.DrawRectangleLinesEx(list, 1, LINE)
+
+	cancel_r := rl.Rectangle{box.x + box.width - 24 - 110, box.y + box.height - 24 - 36, 110, 36}
+	cancel = button(fonts.body, cancel_r, tr(.Cancel))
 	return
 }
 
@@ -440,13 +500,18 @@ draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	rl.DrawRectangleLinesEx(list, 1, LINE)
 }
 
-// Last action result, or the keyboard hint.
-draw_footer :: proc(app: App, fonts: Fonts) {
+// Last action result, or the keyboard hint. `reserve` leaves room on the right for a button.
+draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0) {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawLineV({PAD, h - FOOTER_H}, {w - PAD, h - FOOTER_H}, DIVIDER)
-	hint := tr(.Editor_Keys_Hint) if app.screen == .Editor else tr(.Keys_Hint)
+	hint: string
+	switch app.screen {
+	case .Main:     hint = tr(.Keys_Hint)
+	case .Editor:   hint = tr(.Editor_Keys_Hint)
+	case .Autoload: hint = tr(.Autoload_Keys_Hint)
+	}
 	footer := app.status if app.status != "" else hint
-	text(fonts.small, fit(fonts.small, footer, w - 2 * PAD), {PAD, h - FOOTER_H + 16}, app.status_error ? ERROR : MUTED)
+	text(fonts.small, fit(fonts.small, footer, w - 2 * PAD - reserve), {PAD, h - FOOTER_H + 16}, app.status_error ? ERROR : MUTED)
 }
 
 // Keeps the selection visible in the open dropdown after the keyboard moves it.

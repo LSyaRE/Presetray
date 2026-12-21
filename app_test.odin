@@ -411,3 +411,26 @@ test_set_param :: proc(t: ^testing.T) {
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", harmonics), 8.5) // not in the file: default
 	update(&app, Close_Editor{discard = true})
 }
+
+@(test)
+test_autoload :: proc(t: ^testing.T) {
+	pactl := `[{"name": "alsa_output.analog", "description": "Built-in Audio", "ports": [{"name": "a", "description": "Line Out"}, {"name": "b", "description": "Headphones"}]},
+		{"name": "easyeffects_sink", "description": "Easy Effects Sink", "ports": []},
+		{"name": "alsa_output.analog.monitor", "description": "Monitor", "ports": []},
+		{"name": "bt_headset", "description": "Headset", "ports": []}]`
+	devices, ok := parse_pactl_devices(transmute([]byte)pactl)
+	testing.expect(t, ok)
+	testing.expect_value(t, len(devices), 2) // EasyEffects' own sink and monitors left out
+	testing.expect_value(t, devices[0].routes[1], "Headphones")
+
+	rule, parsed := parse_autoload_rule(transmute([]byte)string(`{"device": "alsa_output.analog", "device-description": "Built-in Audio", "device-profile": "Headphones", "preset-name": "Bass"}`))
+	testing.expect(t, parsed)
+	old := Autoload_Rule{"usb_dac", "USB DAC", "Analog Output", "Rock"}
+	rows := autoload_rows(devices, []Autoload_Rule{rule, old})
+	testing.expect_value(t, len(rows), 4) // two ports, a device without ports, the unplugged DAC
+	testing.expect(t, rows[0].preset == "" && rows[1].preset == "Bass" && rows[1].connected)
+	testing.expect(t, rows[2].route == "" && rows[2].device == "bt_headset")
+	testing.expect(t, rows[3].preset == "Rock" && !rows[3].connected)
+
+	testing.expect_value(t, autoload_file_name("alsa_output.hdmi", "HDMI / DisplayPort"), "alsa_output.hdmi:HDMI _ DisplayPort") // as EasyEffects names it
+}

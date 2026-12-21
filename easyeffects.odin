@@ -134,6 +134,76 @@ preset_param_values :: proc(kind: Kind, name: string) -> (map[string]f64, bool) 
 	return parse_param_values(data, kind)
 }
 
+// One autoload rule: when this device plays through this route, EasyEffects loads the preset.
+// Stored by EasyEffects as autoload/<kind>/<device>:<route>.json (see presets_autoload_manager.cpp).
+Autoload_Rule :: struct {
+	device:      string, // device name, as in Audio_Device
+	description: string,
+	route:       string, // "device-profile" in the file: the port description
+	preset:      string,
+}
+
+autoload_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
+	data := os.user_data_dir(context.temp_allocator) or_return
+	return strings.concatenate({data, "/easyeffects/autoload/", KIND_NAME[kind]}, context.temp_allocator), nil
+}
+
+// The file name EasyEffects uses for a rule, without ".json". PipeWire can put "/" in a route.
+autoload_file_name :: proc(device, route: string) -> string {
+	safe, _ := strings.replace_all(route, "/", "_", context.temp_allocator)
+	return strings.concatenate({device, ":", safe}, context.temp_allocator)
+}
+
+// Every rule of a kind (temp allocated); files that aren't valid rules are skipped.
+list_autoload_rules :: proc(kind: Kind) -> []Autoload_Rule {
+	dir, err := autoload_dir(kind)
+	if err != nil do return nil
+	infos, read_err := os.read_directory_by_path(dir, -1, context.temp_allocator)
+	if read_err != nil do return nil
+	rules := make([dynamic]Autoload_Rule, context.temp_allocator)
+	for info in infos {
+		if info.type != .Regular || !strings.has_suffix(info.name, ".json") do continue
+		data, file_err := os.read_entire_file(strings.concatenate({dir, "/", info.name}, context.temp_allocator), context.temp_allocator)
+		if file_err != nil do continue
+		if rule, ok := parse_autoload_rule(data); ok do append(&rules, rule)
+	}
+	return rules[:]
+}
+
+parse_autoload_rule :: proc(data: []byte) -> (rule: Autoload_Rule, ok: bool) {
+	root, err := json.parse(data, allocator = context.temp_allocator)
+	if err != nil do return {}, false
+	obj := root.(json.Object) or_return
+	rule.device = obj["device"].(json.String) or_return
+	rule.preset = obj["preset-name"].(json.String) or_return
+	rule.route, _ = obj["device-profile"].(json.String)
+	rule.description, _ = obj["device-description"].(json.String)
+	return rule, true
+}
+
+// Writes (or replaces) a rule in EasyEffects' format. EasyEffects reads the file when the device
+// connects or changes route, so the rule takes effect without restarting it.
+write_autoload_rule :: proc(kind: Kind, rule: Autoload_Rule) -> os.Error {
+	dir := autoload_dir(kind) or_return
+	obj := make(json.Object, allocator = context.temp_allocator)
+	obj["device"] = json.String(rule.device)
+	obj["device-description"] = json.String(rule.description)
+	obj["device-profile"] = json.String(rule.route)
+	obj["preset-name"] = json.String(rule.preset)
+	data, err := json.marshal(json.Value(obj), {pretty = true, use_spaces = true, spaces = 4, sort_maps_by_key = true}, context.temp_allocator)
+	if err != nil do return .Invalid_File
+	return write_new_file(dir, autoload_file_name(rule.device, rule.route), data, replace = true)
+}
+
+// Moves a rule's file to the trash, like a deleted preset.
+trash_autoload_rule :: proc(kind: Kind, device, route: string) -> bool {
+	dir, err := autoload_dir(kind)
+	if err != nil do return false
+	path := strings.concatenate({dir, "/", autoload_file_name(device, route), ".json"}, context.temp_allocator)
+	state, _, _, exec_err := os.process_exec({command = {"gio", "trash", "--", path}}, context.temp_allocator)
+	return exec_err == nil && state.exit_code == 0
+}
+
 // When the preset file last changed, to notice edits made elsewhere while the editor is open.
 preset_mtime :: proc(kind: Kind, name: string) -> (time.Time, bool) {
 	dir, err := preset_dir(kind)
