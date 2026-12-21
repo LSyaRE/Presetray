@@ -1,0 +1,209 @@
+package main
+
+import "core:os"
+import "core:strings"
+
+Lang :: enum {
+	English,
+	Spanish,
+}
+
+Language_Setting :: enum {
+	System,
+	English,
+	Spanish,
+}
+
+LANGUAGE_FILE_VALUE := [Language_Setting]string {
+	.System  = "system",
+	.English = "en",
+	.Spanish = "es",
+}
+
+Msg :: enum {
+	Title,
+	Engine_Running,
+	Engine_Stopped,
+	Output,
+	Input,
+	Output_Lower,
+	Input_Lower,
+	Refresh,
+	Active,
+	Activate,
+	Active_Preset,
+	No_Active,
+	Language,
+	System,
+	No_Presets,
+	No_Presets_Hint,
+	Keys_Hint,
+	Read_Error,
+	Not_Running_Retry,
+	Unknown_Active,
+	Start,
+	Starting,
+	Starting_Short,
+	Started,
+	Start_Failed,
+	Start_Exited,
+	Start_Timeout,
+	Load_Failed,
+	Activating,
+	Refreshed,
+	Language_Saved,
+	Language_Save_Failed,
+}
+
+// Enumerated array literals must list every Msg, so a missing translation fails to compile.
+MESSAGES := [Lang][Msg]string {
+	.English = {
+		.Title                = "Presets",
+		.Engine_Running       = "EasyEffects running",
+		.Engine_Stopped       = "EasyEffects not running",
+		.Output               = "Output",
+		.Input                = "Input",
+		.Output_Lower         = "output",
+		.Input_Lower          = "input",
+		.Refresh              = "Refresh",
+		.Active               = "Active",
+		.Activate             = "Activate",
+		.Active_Preset        = "Active preset: %s",
+		.No_Active            = "No preset is active.",
+		.Language             = "Language",
+		.System               = "System",
+		.No_Presets           = "No %s presets yet.",
+		.No_Presets_Hint      = "Presets saved in EasyEffects will show up here.",
+		.Keys_Hint            = "Up/Down to choose, Enter to activate, Tab to switch, F5 to refresh",
+		.Read_Error           = "Couldn't read %s presets: %v",
+		.Not_Running_Retry    = "EasyEffects is not running. Start it, then try again.",
+		.Unknown_Active       = "EasyEffects isn't running, so the active preset is unknown.",
+		.Start                = "Start EasyEffects",
+		.Starting             = "Starting EasyEffects...",
+		.Starting_Short       = "Starting...",
+		.Started              = "EasyEffects started.",
+		.Start_Failed         = "Couldn't start EasyEffects: %v",
+		.Start_Exited         = "EasyEffects closed while starting (exit code %d).",
+		.Start_Timeout        = "EasyEffects didn't start. Try opening it from your app menu.",
+		.Load_Failed          = "EasyEffects couldn't load \"%s\".",
+		.Activating           = "Activating...",
+		.Refreshed            = "Preset list refreshed.",
+		.Language_Saved       = "Language saved.",
+		.Language_Save_Failed = "Couldn't save the language: %v",
+	},
+	.Spanish = {
+		.Title                = "Preajustes",
+		.Engine_Running       = "EasyEffects en ejecución",
+		.Engine_Stopped       = "EasyEffects detenido",
+		.Output               = "Salida",
+		.Input                = "Entrada",
+		.Output_Lower         = "salida",
+		.Input_Lower          = "entrada",
+		.Refresh              = "Actualizar",
+		.Active               = "Activo",
+		.Activate             = "Activar",
+		.Active_Preset        = "Preajuste activo: %s",
+		.No_Active            = "Ningún preajuste activo.",
+		.Language             = "Idioma",
+		.System               = "Sistema",
+		.No_Presets           = "Aún no hay preajustes de %s.",
+		.No_Presets_Hint      = "Los preajustes guardados en EasyEffects aparecerán aquí.",
+		.Keys_Hint            = "Arriba/Abajo: elegir · Intro: activar · Tab: cambiar · F5: actualizar",
+		.Read_Error           = "No se pudieron leer los preajustes de %s: %v",
+		.Not_Running_Retry    = "EasyEffects no está en ejecución. Ábrelo y vuelve a intentarlo.",
+		.Unknown_Active       = "EasyEffects no está en ejecución: no se sabe qué preajuste está activo.",
+		.Start                = "Iniciar EasyEffects",
+		.Starting             = "Iniciando EasyEffects...",
+		.Starting_Short       = "Iniciando...",
+		.Started              = "EasyEffects iniciado.",
+		.Start_Failed         = "No se pudo iniciar EasyEffects: %v",
+		.Start_Exited         = "EasyEffects se cerró al iniciar (código %d).",
+		.Start_Timeout        = "EasyEffects no se inició. Prueba a abrirlo desde el menú de aplicaciones.",
+		.Load_Failed          = "EasyEffects no pudo cargar \"%s\".",
+		.Activating           = "Activando...",
+		.Refreshed            = "Lista de preajustes actualizada.",
+		.Language_Saved       = "Idioma guardado.",
+		.Language_Save_Failed = "No se pudo guardar el idioma: %v",
+	},
+}
+
+KIND_MSG := [Kind]Msg {
+	.Output = .Output,
+	.Input  = .Input,
+}
+
+KIND_LOWER_MSG := [Kind]Msg {
+	.Output = .Output_Lower,
+	.Input  = .Input_Lower,
+}
+
+language: Language_Setting
+lang: Lang
+
+tr :: proc(m: Msg) -> string {
+	return MESSAGES[lang][m]
+}
+
+// Label for a setting: native language names, so they're recognizable whatever the UI language is.
+language_label :: proc(s: Language_Setting) -> string {
+	switch s {
+	case .System:  return tr(.System)
+	case .English: return "English"
+	case .Spanish: return "Español"
+	}
+	return ""
+}
+
+set_language :: proc(s: Language_Setting) {
+	language = s
+	switch s {
+	case .System:  lang = system_lang()
+	case .English: lang = .English
+	case .Spanish: lang = .Spanish
+	}
+}
+
+// Same precedence gettext uses for messages; anything that isn't Spanish falls back to English.
+system_lang :: proc() -> Lang {
+	for key in ([]string{"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+		value := os.get_env(key, context.temp_allocator)
+		if value != "" do return lang_from_locale(value)
+	}
+	return .English
+}
+
+// "es_EC.UTF-8" -> Spanish. LANGUAGE can be a list ("fr:es"); its first supported entry wins.
+lang_from_locale :: proc(locale: string) -> Lang {
+	rest := locale
+	for entry in strings.split_iterator(&rest, ":") {
+		code := entry
+		if i := strings.index_any(entry, "_.@"); i >= 0 do code = entry[:i]
+		if code == "es" do return .Spanish
+		if code == "en" do return .English
+	}
+	return .English
+}
+
+@(private = "file")
+language_file :: proc() -> (dir, path: string, err: os.Error) {
+	config := os.user_config_dir(context.temp_allocator) or_return
+	dir = strings.concatenate({config, "/effects_arch"}, context.temp_allocator)
+	return dir, strings.concatenate({dir, "/language"}, context.temp_allocator), nil
+}
+
+// English until the user picks another language; a missing or unreadable file means the default.
+load_language :: proc() -> Language_Setting {
+	_, path, err := language_file()
+	if err != nil do return .English
+	data, read_err := os.read_entire_file(path, context.temp_allocator)
+	if read_err != nil do return .English
+	value := strings.trim_space(string(data))
+	for s in Language_Setting do if LANGUAGE_FILE_VALUE[s] == value do return s
+	return .English
+}
+
+save_language :: proc(s: Language_Setting) -> os.Error {
+	dir, path := language_file() or_return
+	if err := os.make_directory_all(dir); err != nil && err != .Exist do return err
+	return os.write_entire_file(path, LANGUAGE_FILE_VALUE[s])
+}
