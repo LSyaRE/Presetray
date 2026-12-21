@@ -344,7 +344,7 @@ update :: proc(app: ^App, action: Action) {
 	case Reset_Effect:
 		if app.screen != .Editor do return
 		id, _, _ := strings.partition(a.effect_key, "#")
-		for p in effect_params(id) do set_param(app, a.effect_key, p.key, p.default)
+		for p in editor_params(app.editor, a.effect_key) do set_param(app, a.effect_key, p.key, p.default)
 		set_status(app, false, tr(.Reset_Undo), effect_label(id))
 	case Mark_Settings:
 		e := &app.editor
@@ -653,6 +653,37 @@ free_autoload :: proc(app: ^App) {
 }
 
 // The value shown for a setting: changed here, else in the file, else EasyEffects' default.
+// The settings the editor offers for an effect. An equalizer's band gains come first, one per band, as
+// many as the preset has, right under its chart; then its own settings (temp allocated). With split
+// channels the bands aren't offered: the chart shows the left channel only, and writing one gain to
+// both would lose the right channel's curve.
+editor_params :: proc(e: Editor, effect_key: string) -> []Effect_Param {
+	id, _, _ := strings.partition(effect_key, "#")
+	own := effect_params(id)
+	if id != "equalizer" || !eq_bands_editable(e, effect_key) do return own
+	bands := eq_band_params(eq_band_count(e, effect_key))
+	out := make([]Effect_Param, len(own) + len(bands), context.temp_allocator)
+	copy(out, bands)
+	copy(out[len(bands):], own)
+	return out
+}
+
+eq_band_count :: proc(e: Editor, effect_key: string) -> int {
+	if v, ok := e.values[fmt.tprintf("%s/num-bands", effect_key)]; ok do return clamp(int(v), 1, EQ_MAX_BANDS)
+	return EQ_MAX_BANDS // EasyEffects' default
+}
+
+eq_bands_editable :: proc(e: Editor, effect_key: string) -> bool {
+	split, _ := param_info("equalizer", "split-channels")
+	return param_value(e, effect_key, split) == 0
+}
+
+// A band's frequency in Hz: from the preset, or EasyEffects' default for that band.
+eq_band_frequency :: proc(e: Editor, effect_key: string, n: int) -> f64 {
+	if v, ok := e.values[fmt.tprintf("%s/band%d-frequency", effect_key, n)]; ok do return v
+	return EQ_BAND_FREQUENCIES[n] if n < len(EQ_BAND_FREQUENCIES) else 0
+}
+
 param_value :: proc(e: Editor, effect_key: string, info: Effect_Param) -> f64 {
 	key := fmt.tprintf("%s/%s", effect_key, info.key)
 	if v, ok := e.changed[key]; ok do return v

@@ -177,7 +177,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		text(fonts.small, label, {lx, y + (36 - f32(fonts.small.baseSize)) / 2}, color)
 	}
 	if button(fonts.body, save_r, tr(.Save), enabled = !has_problem, primary = true, focused = ui.editor_button == 3) do append(out, Save_Editor{})
-	draw_footer(app, fonts)
+	draw_footer(app, fonts, hide_status = ui.settings_for >= 0) // the dialog shows it, not twice
 
 	input_blocked = false
 	if ui.picker_open do draw_effect_picker(app, ui, fonts, out)
@@ -278,8 +278,9 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 // Opens effect i's settings; the model notes where the history stands, so Cancel can go back to it.
 @(private = "file")
 open_settings :: proc(ui: ^Ui, i: int, out: ^Actions) {
-	ui.settings_for, ui.settings_button = i, 0
+	ui.settings_for, ui.settings_button = i, EQ_CHART // the chart, on an equalizer; settings_keys falls back to the rows
 	ui.settings_scroll = 0
+	ui.eq_drag_band = -1
 	ui.param_focus, ui.param_edit = 0, -1
 	slider_drag = -1
 	append(out, Mark_Settings{})
@@ -305,7 +306,7 @@ partition_instance :: proc(key: string) -> (id, instance: string, ok: bool) {
 @(private = "file")
 settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	effect := app.editor.effects[ui.settings_for]
-	params := effect_params(effect.id)
+	params := editor_params(app.editor, effect.key)
 	if ui.param_edit >= 0 {
 		field_input(&ui.param_field)
 		if rl.IsKeyPressed(.ESCAPE) do ui.param_edit = -1
@@ -322,14 +323,38 @@ settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		close_settings(ui, out, cancel = true)
 		return
 	}
-	// Tab: the settings, then Defaults, Done and Apply and listen.
+	// Tab: an equalizer's chart, the settings, then Defaults, Cancel, Done and Apply and listen.
+	bands := eq_editable_bands(app.editor, effect)
+	if ui.settings_button == EQ_CHART && bands == 0 do ui.settings_button = 0
 	if rl.IsMouseButtonPressed(.LEFT) do ui.settings_button = 0
 	if rl.IsKeyPressed(.TAB) {
 		back := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-		ui.settings_button = (ui.settings_button + (back ? 4 : 1)) % 5
+		order := bands > 0 ? []int{EQ_CHART, 0, 1, 2, 3, 4} : []int{0, 1, 2, 3, 4}
+		at := 0
+		for b, i in order do if b == ui.settings_button do at = i
+		ui.settings_button = order[(at + (back ? len(order) - 1 : 1)) % len(order)]
 		if ui.settings_button == 0 && len(params) == 0 do ui.settings_button = back ? 4 : 1
 	}
-	if ui.settings_button > 0 && !ctrl_down() {
+	// On the chart: Left/Right pick a band, Up/Down raise or lower it, as the bars stand.
+	if ui.settings_button == EQ_CHART && !ctrl_down() {
+		key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
+		ui.param_focus = clamp(ui.param_focus, 0, bands - 1)
+		if key(.RIGHT) do ui.param_focus = min(ui.param_focus + 1, bands - 1)
+		if key(.LEFT) do ui.param_focus = max(ui.param_focus - 1, 0)
+		if key(.RIGHT) || key(.LEFT) do ui.scroll_to_focus = true // its row comes into view
+		p := params[ui.param_focus]
+		value := param_value(app.editor, effect.key, p)
+		step := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) ? EQ_BIG_STEP : EQ_STEP
+		if key(.UP) do append(out, Set_Param{effect.key, p.key, snap_param(p, value + step)})
+		if key(.DOWN) do append(out, Set_Param{effect.key, p.key, snap_param(p, value - step)})
+		if rl.IsKeyPressed(.BACKSPACE) do append(out, Set_Param{effect.key, p.key, p.default})
+		if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) {
+			ui.param_edit = ui.param_focus
+			field_set(&ui.param_field, format_param(p, value))
+		}
+		return
+	}
+	if ui.settings_button > 0 && ui.settings_button != EQ_CHART && !ctrl_down() {
 		if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) {
 			switch ui.settings_button {
 			case 1: append(out, Reset_Effect{effect.key})
@@ -390,10 +415,14 @@ parse_param_input :: proc(s: string) -> (f64, bool) {
 }
 
 // How far one Left/Right press moves a setting: about 1/100 of its range, on the slider's grid.
+// About a hundredth of the range, rounded to 1, 2 or 5 times a power of ten (0.5 dB, not 0.72).
 key_step :: proc(p: Effect_Param) -> f64 {
 	if p.type != .Float do return max(math.round((p.max - p.min) / 100), 1)
-	step := param_step(p)
-	return max(math.round((p.max - p.min) / 100 / step) * step, step)
+	raw := (p.max - p.min) / 100
+	power := math.pow(10, math.floor(math.log10(raw)))
+	best := power
+	for m in ([]f64{2, 5, 10}) do if math.abs(math.log10(raw / (m * power))) < math.abs(math.log10(raw / best)) do best = m * power
+	return max(best, param_step(p))
 }
 
 // One effect's settings: a slider per number, a switch per yes/no setting, as in EasyEffects.
@@ -403,24 +432,40 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	SLIDER_ROW_H :: 54
 	BOOL_ROW_H :: 38
 	effect := app.editor.effects[ui.settings_for]
-	params := effect_params(effect.id)
+	params := editor_params(app.editor, effect.key)
 	h := f32(rl.GetScreenHeight())
 	title_h := f32(fonts.body.baseSize) + 8
 	box_w := min(540, f32(rl.GetScreenWidth()) - 2 * PAD)
 	about := effect_description(effect.id)
 	// Bands, modes and files aren't shown here: say they are kept, or the dialog looks incomplete.
-	for id in EFFECTS_WITH_HIDDEN do if id == effect.id do about = fmt.tprintf("%s %s", about, tr(.Hidden_Settings))
+	is_eq := effect.id == "equalizer"
+	bands := eq_editable_bands(app.editor, effect) // rows before the effect's own settings
+	hidden := tr(.Hidden_Settings)
+	if is_eq do hidden = tr(bands > 0 ? .Hidden_Eq_Settings : .Eq_Split_Note)
+	for id in EFFECTS_WITH_HIDDEN do if id == effect.id do about = fmt.tprintf("%s %s", about, hidden)
+	// A taller chart when the window has room: it is the equalizer's main control.
+	curve_h: f32 = h >= 600 ? 110 : 72
+	chart_h: f32 = is_eq ? curve_h + f32(fonts.small.baseSize) + 12 : 0
 	hint_h := text_wrapped(fonts.small, about, {}, box_w - 48, MUTED, draw = false) + 10
 	keys_h := f32(fonts.small.baseSize) * 1.4 + 10
 	content_h: f32
 	for p in params do content_h += p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
-	list_h := clamp(h - 2 * PAD - 24 - title_h - hint_h - keys_h - 20 - 36 - 24, 60, min(content_h, 420))
-	box := dialog_box(title_h + hint_h + list_h + keys_h, box_w)
+	list_h := clamp(h - 2 * PAD - 24 - title_h - hint_h - chart_h - keys_h - 20 - 36 - 24, 60, min(content_h, 420))
+	box := dialog_box(title_h + hint_h + chart_h + list_h + keys_h, box_w)
 	x := box.x + 24
 	text(fonts.body, fit(fonts.body, fmt.tprintf(tr(.Settings_Title), effect_label(effect.id)), box.width - 48), {x, box.y + 24}, TEXT)
 	text_wrapped(fonts.small, about, {x, box.y + 24 + title_h}, box.width - 48, MUTED)
+	if is_eq {
+		chart := rl.Rectangle{x, box.y + 24 + title_h + hint_h, box.width - 48, curve_h}
+		if n, ok := draw_eq_curve(app, ui, fonts, chart, effect.key, bands > 0, out); ok {
+			if ui.param_edit != n do commit_param_edit(app, ui, out)
+			ui.param_focus = n // the band's row follows the chart
+			ui.settings_button = EQ_CHART
+			ui.scroll_to_focus = true
+		}
+	}
 
-	list := rl.Rectangle{x, box.y + 24 + title_h + hint_h, box.width - 48, list_h}
+	list := rl.Rectangle{x, box.y + 24 + title_h + hint_h + chart_h, box.width - 48, list_h}
 	if rl.CheckCollisionPointRec(rl.GetMousePosition(), list) do ui.settings_scroll -= rl.GetMouseWheelMove() * SLIDER_ROW_H
 	// Keep the keyboard's row in view.
 	focus_y: f32
@@ -428,7 +473,8 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if i == ui.param_focus do break
 		focus_y += p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
 	}
-	if len(params) > 0 && (rl.IsKeyPressed(.UP) || rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.UP) || rl.IsKeyPressedRepeat(.DOWN)) {
+	if len(params) > 0 && (ui.scroll_to_focus || rl.IsKeyPressed(.UP) || rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.UP) || rl.IsKeyPressedRepeat(.DOWN)) {
+		ui.scroll_to_focus = false
 		focus_h := f32(params[min(ui.param_focus, len(params) - 1)].type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H)
 		if focus_y < ui.settings_scroll do ui.settings_scroll = focus_y
 		if focus_y + focus_h > ui.settings_scroll + list_h do ui.settings_scroll = focus_y + focus_h - list_h
@@ -462,7 +508,7 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		}
 
 		value := param_value(app.editor, effect.key, p)
-		label := fit(fonts.small, param_label(p.key), row_w - 130)
+		label := fit(fonts.small, setting_label(app.editor, effect.key, p), row_w - 130)
 		if p.type == .Bool {
 			text(fonts.small, label, {x, y + (row_h - f32(fonts.small.baseSize)) / 2}, TEXT)
 			on_w := TOGGLE_W + 10 + max(measure(fonts.small, tr(.On)), measure(fonts.small, tr(.Off)))
@@ -505,13 +551,14 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	}
 	// The bottom line says what matters most right now: an error, that the changes are playing, that
 	// listening needs EasyEffects, or else the keys.
-	note, note_color := tr(.Settings_Keys_Hint), MUTED
+	hint := tr(ui.settings_button == EQ_CHART ? .Eq_Keys_Hint : .Settings_Keys_Hint)
+	note, note_color := hint, MUTED
 	switch {
 	case app.status != "":       note, note_color = app.status, app.status_error ? ERROR : TEXT
 	case app.editor.listened:    note, note_color = tr(.Listening_Note), ACCENT
 	case !app.running:                         note = tr(.Listen_Needs_Engine)
 	}
-	if note == tr(.Settings_Keys_Hint) && measure(fonts.small, note) > box.width - 48 do note = tr(.Keys_More)
+	if note == hint && measure(fonts.small, note) > box.width - 48 do note = tr(.Keys_More)
 	text(fonts.small, fit(fonts.small, note, box.width - 48), {x, list.y + list_h + 10}, note_color)
 
 	// Defaults on the left (resets this effect); Cancel, Done, then Apply and listen (the action that
@@ -548,11 +595,119 @@ can_listen :: proc(app: App) -> bool {
 
 // Takes a value being typed in the settings dialog, if any, before anything else happens: a click
 // on a button or another row must not throw it away.
+// A setting's name; an equalizer band is named by its number and frequency ("Band 4 · 1.1 kHz").
+setting_label :: proc(e: Editor, effect_key: string, p: Effect_Param) -> string {
+	n, is_band := eq_band(p.effect, p.key)
+	if !is_band do return param_label(p.key)
+	return fmt.tprintf(tr(.Band_Label), n + 1, format_frequency(eq_band_frequency(e, effect_key, n)))
+}
+
+format_frequency :: proc(hz: f64) -> string {
+	if hz >= 1000 do return fmt.tprintf("%.1f kHz", hz / 1000)
+	return fmt.tprintf("%.0f Hz", hz)
+}
+
+// Settings_button's value for the equalizer chart, and its keyboard steps in dB.
+EQ_CHART :: 5
+EQ_STEP :: 0.5
+EQ_BIG_STEP :: 3
+
+// The equalizer bands the dialog edits: 0 for other effects and with split channels.
+eq_editable_bands :: proc(e: Editor, effect: Effect) -> int {
+	if effect.id != "equalizer" || !eq_bands_editable(e, effect.key) do return 0
+	return eq_band_count(e, effect.key)
+}
+
+// The equalizer's bands as bars around 0 dB, low to high, with a dB scale. A click picks a band; a
+// vertical drag then moves its gain from where it was, so a click never changes a value and a band
+// past the view isn't pulled into it. The drag stays on the band it started on. Returns the band
+// picked or being dragged. Neutral colours, as the rows: green would read as "playing".
+@(private = "file")
+draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_key: string, editable: bool, out: ^Actions) -> (picked: int, ok: bool) {
+	VIEW_DB :: 12 // the bars show ±12 dB, where real presets live; rows and typing reach ±36
+	CLIP :: rl.Color{224, 176, 96, 255} // a band past the view: not white, which is the focus
+	count := eq_band_count(app.editor, effect_key)
+	bands := eq_band_params(count)
+	focused_chart := ui.settings_button == EQ_CHART
+	if focused_chart do focus_ring(r)
+	rl.DrawRectangleRounded(r, 6 / r.height, 6, BG)
+	rl.DrawRectangleRoundedLinesEx(r, 6 / r.height, 6, 1, DIVIDER)
+	scale_w := measure(fonts.small, "-12") + 12
+	area := rl.Rectangle{r.x + scale_w, r.y + 6, r.width - scale_w - 6, r.height - 12}
+	mid := area.y + area.height / 2
+	half := area.height / 2
+	for db in ([]f32{VIEW_DB, 0, -VIEW_DB}) {
+		ly := mid - half * db / VIEW_DB
+		rl.DrawLineV({area.x, ly}, {area.x + area.width, ly}, db == 0 ? LINE : DIVIDER)
+		label := db == 0 ? "0" : fmt.tprintf("%+.0f", db)
+		text(fonts.small, label, {r.x + scale_w - 6 - measure(fonts.small, label), clamp(ly - f32(fonts.small.baseSize) / 2, r.y + 1, r.y + r.height - f32(fonts.small.baseSize) - 1)}, MUTED)
+	}
+	col := area.width / f32(count)
+	band_at :: proc(x, left, col: f32, count: int) -> int {return clamp(int((x - left) / col), 0, count - 1)}
+
+	// The band the readout describes: the one dragged, else under the pointer, else the keyboard's.
+	m := mouse()
+	shown := -1
+	hovered := rl.CheckCollisionPointRec(m, r)
+	if hovered do shown = band_at(m.x, area.x, col, count)
+	if editable && (focused_chart || ui.param_focus < count) && !hovered do shown = clamp(ui.param_focus, 0, count - 1)
+	if ui.eq_drag_band >= 0 do shown = ui.eq_drag_band
+
+	for p, n in bands {
+		gain := param_value(app.editor, effect_key, p)
+		bx := area.x + f32(n) * col
+		bh := half * f32(clamp(gain, -VIEW_DB, VIEW_DB) / VIEW_DB)
+		bar := rl.Rectangle{bx + col * 0.2, bh >= 0 ? mid - bh : mid, max(col * 0.6, 2), max(abs(bh), 2)}
+		rl.DrawRectangleRec(bar, n == shown ? TEXT : MUTED)
+		if abs(gain) > VIEW_DB {
+			// A small arrow at the edge: this band goes further than the view.
+			cx, tip := bar.x + bar.width / 2, gain > 0 ? area.y - 4 : area.y + area.height + 4
+			base := gain > 0 ? area.y + 2 : area.y + area.height - 2
+			if gain > 0 do rl.DrawTriangle({cx, tip}, {cx - 4, base}, {cx + 4, base}, CLIP)
+			else do rl.DrawTriangle({cx, tip}, {cx + 4, base}, {cx - 4, base}, CLIP)
+		}
+	}
+
+	// Under the chart: the lowest and highest frequency, and in the middle the band being looked at
+	// ("Band 3 · 125 Hz · +9.0 dB"), or the middle frequency.
+	ly := r.y + r.height + 4
+	low := format_frequency(eq_band_frequency(app.editor, effect_key, 0))
+	high := format_frequency(eq_band_frequency(app.editor, effect_key, count - 1))
+	text(fonts.small, low, {area.x, ly}, MUTED)
+	text(fonts.small, high, {area.x + area.width - measure(fonts.small, high), ly}, MUTED)
+	middle, middle_color := format_frequency(eq_band_frequency(app.editor, effect_key, count / 2)), MUTED
+	if shown >= 0 {
+		middle = fmt.tprintf("%s · %+.1f dB", setting_label(app.editor, effect_key, bands[shown]), param_value(app.editor, effect_key, bands[shown]))
+		middle_color = TEXT
+	}
+	text(fonts.small, middle, {area.x + (area.width - measure(fonts.small, middle)) / 2, ly}, middle_color)
+
+	if !editable do return
+	if rl.IsMouseButtonPressed(.LEFT) && rl.CheckCollisionPointRec(m, r) {
+		n := band_at(m.x, area.x, col, count)
+		ui.eq_drag_band, ui.eq_drag_y, ui.eq_drag_moved = n, m.y, false
+		ui.eq_drag_gain = param_value(app.editor, effect_key, bands[n])
+		return n, true
+	}
+	if ui.eq_drag_band < 0 do return
+	if !rl.IsMouseButtonDown(.LEFT) {
+		ui.eq_drag_band = -1
+		return
+	}
+	dy := ui.eq_drag_y - m.y
+	if abs(dy) >= 3 do ui.eq_drag_moved = true // a click that wobbles a pixel isn't a drag
+	if ui.eq_drag_moved {
+		p := bands[ui.eq_drag_band]
+		gain := clamp(ui.eq_drag_gain + f64(dy / (half / VIEW_DB)), EQ_GAIN_MIN, EQ_GAIN_MAX)
+		append(out, Set_Param{effect_key, p.key, snap_param(p, gain)})
+	}
+	return ui.eq_drag_band, true
+}
 @(private = "file")
 commit_param_edit :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	if ui.param_edit < 0 || ui.settings_for < 0 do return
 	effect := app.editor.effects[ui.settings_for]
-	params := effect_params(effect.id)
+	params := editor_params(app.editor, effect.key)
 	if ui.param_edit < len(params) {
 		p := params[ui.param_edit]
 		v, ok := parse_param_input(field_text(&ui.param_field))
@@ -565,7 +720,7 @@ commit_param_edit :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			shown := format_param(p, limit)
 			if p.unit != "" do shown = fmt.tprintf("%s %s", shown, p.unit)
 			append(out, Set_Param{effect.key, p.key, limit})
-			append(out, Show_Note{fmt.tprintf(tr(.Value_Clamped), shown, param_label(p.key)), false})
+			append(out, Show_Note{fmt.tprintf(tr(.Value_Clamped), shown, setting_label(app.editor, effect.key, p)), false})
 		case:
 			append(out, Set_Param{effect.key, p.key, math.round(v * 1000) / 1000}) // what format_param can show
 		}

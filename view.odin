@@ -43,6 +43,11 @@ Ui :: struct {
 	autoload_scroll: f32, // the preset list
 	rules_scroll:  f32, // the autoload rows
 	focus:         Main_Focus, // the main screen's control the keyboard is on
+	scroll_to_focus: bool, // the settings list should bring its focused row into view
+	eq_drag_band:  int, // the equalizer band a drag on the chart started on; -1 when none
+	eq_drag_y:     f32, // where that drag started
+	eq_drag_gain:  f64, // the band's gain when it started
+	eq_drag_moved: bool, // moved far enough to change the gain (a plain click only picks the band)
 	editor_button: int, // Tab past the effect list: 1 Add effect, 2 Cancel, 3 Save; 0 none
 	settings_button: int, // Tab past the settings: 1 Defaults, 2 Done, 3 Apply and listen; 0 none
 	keyboard_nav:  bool, // Tab was used since the last click: show the focus ring
@@ -751,7 +756,7 @@ draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 }
 
 // Last action result, or the keyboard hint. `reserve` leaves room on the right for a button.
-draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0) {
+draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0, hide_status := false) {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawLineV({PAD, h - FOOTER_H}, {w - PAD, h - FOOTER_H}, DIVIDER)
 	hint: string
@@ -761,7 +766,7 @@ draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0) {
 	case .Autoload: hint = tr(.Autoload_Keys_Hint)
 	}
 	room := w - 2 * PAD - reserve
-	if app.status != "" {
+	if app.status != "" && !hide_status {
 		// A result is news: bright, with a dot (green for done, red for a problem), not a muted hint.
 		rl.DrawCircleV({PAD + 4, h - FOOTER_H + 16 + f32(fonts.small.baseSize) / 2}, 4, app.status_error ? ERROR : ACCENT)
 		text(fonts.small, fit(fonts.small, app.status, room - 16), {PAD + 16, h - FOOTER_H + 16}, app.status_error ? ERROR : TEXT)

@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -314,7 +315,30 @@ effect_params :: proc(id: string) -> []Effect_Param {
 
 param_info :: proc(id, key: string) -> (Effect_Param, bool) {
 	for p in effect_params(id) do if p.key == key do return p, true
+	if _, ok := eq_band(id, key); ok do return {id, key, .Float, EQ_GAIN_MIN, EQ_GAIN_MAX, 0, "dB"}, true
 	return {}, false
+}
+
+// The equalizer's bands, edited by gain. Each band's gain is a setting like any other, keyed
+// "band<n>-gain", so the editor's undo, keys and saving work on it unchanged. In the file it lives in
+// "left" and "right" -> "band<n>" -> "gain"; the frequency ("band<n>-frequency" in the values) is shown,
+// not edited.
+EQ_GAIN_MIN :: -36
+EQ_GAIN_MAX :: 36
+EQ_MAX_BANDS :: 32
+
+// The band number in an equalizer band key such as "band3-gain".
+eq_band :: proc(id, key: string) -> (n: int, ok: bool) {
+	if id != "equalizer" || !strings.has_prefix(key, "band") || !strings.has_suffix(key, "-gain") do return
+	n = strconv.parse_int(key[4:len(key) - 5], 10) or_return
+	return n, n >= 0 && n < EQ_MAX_BANDS
+}
+
+// The band gain settings of an equalizer with `count` bands (temp allocated).
+eq_band_params :: proc(count: int) -> []Effect_Param {
+	out := make([]Effect_Param, clamp(count, 0, EQ_MAX_BANDS), context.temp_allocator)
+	for &p, n in out do p = {"equalizer", fmt.tprintf("band%d-gain", n), .Float, EQ_GAIN_MIN, EQ_GAIN_MAX, 0, "dB"}
+	return out
 }
 
 // Every number and boolean set in a preset's effect objects, keyed "<effect key>/<setting>"
@@ -325,17 +349,26 @@ parse_param_values :: proc(data: []byte, kind: Kind, allocator := context.alloca
 	top := root.(json.Object) or_return
 	preset := top[KIND_NAME[kind]].(json.Object) or_return
 	values = make(map[string]f64, allocator = allocator)
+	number :: proc(value: json.Value) -> (f64, bool) {
+		#partial switch x in value {
+		case json.Float:   return x, true
+		case json.Integer: return f64(x), true
+		case json.Boolean: return x ? 1 : 0, true
+		}
+		return 0, false
+	}
 	for effect_key, v in preset {
 		settings := v.(json.Object) or_continue
 		for param, value in settings {
-			number: f64
-			#partial switch x in value {
-			case json.Float:   number = x
-			case json.Integer: number = f64(x)
-			case json.Boolean: number = x ? 1 : 0
-			case:              continue
-			}
-			values[strings.concatenate({effect_key, "/", param}, allocator)] = number
+			n := number(value) or_continue
+			values[strings.concatenate({effect_key, "/", param}, allocator)] = n
+		}
+		// Equalizer bands, from the left channel (the right one is the same unless channels are split).
+		left := settings["left"].(json.Object) or_continue
+		for band, bv in left {
+			fields := bv.(json.Object) or_continue
+			if g, ok := number(fields["gain"]); ok do values[strings.concatenate({effect_key, "/", band, "-gain"}, allocator)] = g
+			if f, ok := number(fields["frequency"]); ok do values[strings.concatenate({effect_key, "/", band, "-frequency"}, allocator)] = f
 		}
 	}
 	return values, true
@@ -347,6 +380,31 @@ parse_param_values :: proc(data: []byte, kind: Kind, allocator := context.alloca
 // {"bypass": ...}, and EasyEffects fills every other setting with its default when it loads them.
 // `params` holds changed settings, keyed like parse_param_values; each is written with its type
 // from EFFECT_PARAMS, and those of removed effects are ignored.
+// Writes a band's gain into both channels, so it is heard the same on each. EasyEffects reads every band
+// below "num-bands" and stops at a missing one, so those are added (empty: it fills in defaults).
+@(private = "file")
+set_eq_band_gain :: proc(settings: ^json.Object, n: int, gain: f64) {
+	count := EQ_MAX_BANDS
+	#partial switch c in settings["num-bands"] {
+	case json.Integer: count = int(c)
+	case json.Float:   count = int(c)
+	}
+	count = clamp(max(count, n + 1), 1, EQ_MAX_BANDS)
+	for channel in ([]string{"left", "right"}) {
+		bands, is_obj := settings[channel].(json.Object)
+		if !is_obj do bands = make(json.Object)
+		for i in 0 ..< count {
+			name := fmt.tprintf("band%d", i)
+			if _, has := bands[name].(json.Object); !has do bands[name] = make(json.Object)
+		}
+		name := fmt.tprintf("band%d", n)
+		band := bands[name].(json.Object)
+		band["gain"] = json.Float(gain)
+		bands[name] = band // maps can move when they grow: store the copies back
+		settings[channel] = bands
+	}
+}
+
 edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect, params: map[string]f64 = nil) -> (out: []byte, ok: bool) {
 	context.allocator = context.temp_allocator
 	root, err := json.parse(data, parse_integers = true)
@@ -371,6 +429,10 @@ edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect, params: ma
 			effect_key, _, param := strings.partition(full_key, "/")
 			if effect_key != e.key do continue
 			info := param_info(e.id, param) or_continue
+			if n, is_band := eq_band(e.id, param); is_band {
+				set_eq_band_gain(&settings, n, value)
+				continue
+			}
 			switch info.type {
 			case .Float: settings[param] = json.Float(value)
 			case .Int:   settings[param] = json.Integer(i64(math.round(value)))

@@ -405,6 +405,8 @@ test_param_input_and_key_step :: proc(t: ^testing.T) {
 	testing.expect_value(t, key_step(harmonics), 0.1)
 	laxity, _ := param_info("deesser", "laxity") // Int 1..100
 	testing.expect_value(t, key_step(laxity), 1)
+	band, _ := param_info("equalizer", "band0-gain") // -36..36 dB
+	testing.expect_value(t, key_step(band), 1) // a round step, not 0.7
 	// What is shown is what is saved: a typed 6.5 on a whole-dB grid shows as 6.5, not 6.
 	testing.expect_value(t, format_param(amount, 6.5), "6.5")
 	testing.expect_value(t, format_param(amount, 6), "6")
@@ -569,4 +571,61 @@ test_recover_listen_backups :: proc(t: ^testing.T) {
 	testing.expect_value(t, read(presets, "Changed"), "edited in EasyEffects")
 	left, _ := os.read_directory_by_path(backups, -1, context.temp_allocator)
 	testing.expect_value(t, len(left), 0) // every backup is used up
+}
+
+@(test)
+test_eq_bands :: proc(t: ^testing.T) {
+	// Band gains read from the left channel; a preset with 3 bands gets 3 band settings.
+	fixture := `{"output": {"plugins_order": ["equalizer#0", "equalizer#1"],
+		"equalizer#0": {"bypass": false, "num-bands": 3, "split-channels": false,
+			"left": {"band0": {"gain": 1.5, "frequency": 100.0, "q": 2.0}, "band1": {"gain": 0.0}, "band2": {"gain": -4}},
+			"right": {"band0": {"gain": 1.5, "frequency": 100.0, "q": 2.0}, "band1": {"gain": 0.0}, "band2": {"gain": -4}}},
+		"equalizer#1": {"bypass": false}}}`
+	values, ok := parse_param_values(transmute([]byte)fixture, .Output)
+	defer { for k in values do delete(k); delete(values) }
+	testing.expect(t, ok)
+	testing.expect_value(t, values["equalizer#0/band0-gain"], 1.5)
+	testing.expect_value(t, values["equalizer#0/band2-gain"], -4.0)
+	testing.expect_value(t, values["equalizer#0/band0-frequency"], 100.0)
+
+	e := Editor{values = values}
+	testing.expect_value(t, len(editor_params(e, "equalizer#0")), len(effect_params("equalizer")) + 3)
+	testing.expect_value(t, len(editor_params(e, "equalizer#1")), len(effect_params("equalizer")) + EQ_MAX_BANDS) // EasyEffects' default count
+	testing.expect_value(t, eq_band_frequency(e, "equalizer#0", 0), 100.0)
+	testing.expect_value(t, editor_params(e, "equalizer#0")[0].key, "band0-gain") // bands first, under the chart
+	// Split channels: no band rows, so one gain can't overwrite the right channel's curve.
+	values["equalizer#0/split-channels"] = 1
+	testing.expect_value(t, len(editor_params(e, "equalizer#0")), len(effect_params("equalizer")))
+	testing.expect_value(t, eq_band_count(e, "equalizer#0"), 3) // the chart still shows them
+	values["equalizer#0/split-channels"] = 0
+	testing.expect_value(t, eq_band_frequency(e, "equalizer#1", 0), EQ_BAND_FREQUENCIES[0]) // not in the file: default
+	_, unknown := param_info("equalizer", "band32-gain")
+	testing.expect(t, !unknown)
+	_, other := param_info("bass_enhancer", "band0-gain")
+	testing.expect(t, !other)
+
+	// Saving writes both channels and keeps each band's other fields. An equalizer without channels
+	// gets every band up to the count, since EasyEffects stops at a missing one.
+	changed := make(map[string]f64)
+	defer delete(changed)
+	changed["equalizer#0/band2-gain"] = 6
+	changed["equalizer#1/band1-gain"] = -3
+	effects := []Effect{{key = "equalizer#0", id = "equalizer", enabled = true}, {key = "equalizer#1", id = "equalizer", enabled = true}}
+	out, edited := edit_preset_json(transmute([]byte)fixture, .Output, effects, changed)
+	testing.expect(t, edited)
+	root, _ := json.parse(out, parse_integers = true, allocator = context.temp_allocator)
+	preset := root.(json.Object)["output"].(json.Object)
+	eq0 := preset["equalizer#0"].(json.Object)
+	for channel in ([]string{"left", "right"}) {
+		bands := eq0[channel].(json.Object)
+		testing.expect_value(t, bands["band2"].(json.Object)["gain"].(json.Float), 6.0)
+		testing.expect_value(t, bands["band0"].(json.Object)["q"].(json.Float), 2.0) // untouched
+		testing.expect_value(t, len(bands), 3)
+	}
+	_, top_level := eq0["band2-gain"]
+	testing.expect(t, !top_level) // not written as a plain setting
+	eq1 := preset["equalizer#1"].(json.Object)
+	right := eq1["right"].(json.Object)
+	testing.expect_value(t, len(right), EQ_MAX_BANDS)
+	testing.expect_value(t, right["band1"].(json.Object)["gain"].(json.Float), -3.0)
 }

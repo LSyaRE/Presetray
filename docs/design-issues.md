@@ -134,9 +134,11 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 - [x] An autoload rule whose preset is gone gets a red dot instead of a greyed label.
 - [x] The tray always lists the active preset, even past the first 10, and the Input submenu also ends in "More presets...".
 
+- [x] Equalizer bands can be edited: bars to drag in the settings dialog, plus one gain row per band with its frequency.
+- [x] Band editor, after review 7 (30/40): band rows come right under the chart; a click only picks a band and a drag moves its gain relative to where it was, on that band only (no more jumps to the pointer, no -20 dB pulled to -12); the chart is a Tab stop with Left/Right for the band and Up/Down for 0.5 dB; a dB scale, a readout ("Band 3 · 125 Hz · +9.0 dB") and amber arrows for bands past ±12 dB; with split channels the bands are read-only; keyboard steps are round (1 dB, not 0.7); help explains it; the status isn't drawn twice behind the dialog.
+
 ## Still open
 
-- Editing equalizer bands: the most asked-for missing piece in every review.
 - A three-button conflict dialog (Back to editing / Reload / Save as a copy).
 - Per-setting descriptions (only effects have one).
 - Search in "Add effect".

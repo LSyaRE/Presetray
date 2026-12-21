@@ -105,6 +105,15 @@ def main():
     out.append("EFFECT_PARAMS := [?]Effect_Param {")
     out += rows
     out.append("}")
+    # The equalizer's default band frequencies, for bands a preset doesn't list.
+    chan = find(src, "easyeffects_db_equalizer_channel.kcfg")
+    freqs = {}
+    for e in ET.parse(chan).getroot().iter(NS + "entry"):
+        m = re.fullmatch(r"band(\d+)Frequency", e.get("name"))
+        if m:
+            freqs[int(m.group(1))] = e.find(NS + "default").text
+    out += ["", "// The equalizer's default band frequencies (Hz), from equalizer_channel.kcfg.",
+            "EQ_BAND_FREQUENCIES := [?]f64 {" + ", ".join(freqs[i] for i in sorted(freqs)) + "}"]
     out += ["", "// Effects that also have settings EFFECT_PARAMS doesn't hold; the editor keeps them as they are.",
             "EFFECTS_WITH_HIDDEN := [?]string {" + ", ".join(f'"{e}"' for e in sorted(hidden)) + "}"]
     print("\n".join(out))

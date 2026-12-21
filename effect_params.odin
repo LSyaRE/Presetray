@@ -346,5 +346,8 @@ EFFECT_PARAMS := [?]Effect_Param {
 	{"voice_suppressor", "inverted-mode", .Bool, 0, 1, 0, ""},
 }
 
+// The equalizer's default band frequencies (Hz), from equalizer_channel.kcfg.
+EQ_BAND_FREQUENCIES := [?]f64 {22.40, 27.80, 34.51, 42.82, 53.14, 65.95, 81.83, 101.55, 126, 156.38, 194.06, 240.81, 298.834, 370.834, 460.182, 571.057, 708.647, 879.387, 1091.26, 1354.19, 1680.47, 2085.35, 2587.79, 3211.29, 3985.01, 4945.15, 6136.63, 7615.17, 9449.96, 11726.8, 14552.2, 18058.4}
+
 // Effects that also have settings EFFECT_PARAMS doesn't hold; the editor keeps them as they are.
 EFFECTS_WITH_HIDDEN := [?]string {"autogain", "autotune", "compressor", "crusher", "deepfilternet", "deesser", "delay", "echo_canceller", "equalizer", "expander", "filter", "gate", "limiter", "loudness", "midside_equalizer", "multiband_compressor", "multiband_gate", "reverb", "stereo_tools"}
