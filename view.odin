@@ -4,6 +4,7 @@ package main
 // It never changes App or calls EasyEffects; it only owns Ui, the state of the dropdown.
 
 import "core:fmt"
+import "core:strings"
 import rl "vendor:raylib"
 
 PAD       :: 28
@@ -13,8 +14,8 @@ SELECT_H  :: 40
 PRIMARY_W :: 180 // fits "Iniciar EasyEffects"
 FOOTER_H  :: 48
 EFFECTS_Y :: LIST_Y + SELECT_H + 14
-ACTIVE_Y    :: EFFECTS_Y + CHIP_H + 16
-MOST_USED_Y :: ACTIVE_Y + 36
+CHAIN_GAP :: 22 // between two effect chips, room for the arrow
+CHAIN_LINES :: 3 // effect chips wrap up to this many lines, then "+N"
 
 Ui :: struct {
 	open:          bool, // preset dropdown is showing
@@ -25,14 +26,28 @@ Ui :: struct {
 	name_dialog:   Name_Dialog, // to notice the dialog opening and fill the field
 	screen:        Screen, // to notice the editor opening and fill its name field
 	editor_name:   Text_Field,
+	editor_in_list: bool, // the keyboard acts on the effect list, not the name field
+	effect_focus:  int, // the effect row the keyboard acts on
 	editor_scroll: f32,
 	picker_open:   bool, // the editor's "Add effect" list
 	picker_scroll: f32,
+	picker_focus:  int, // highlighted row of the open "Add effect" list
 	settings_for:  int, // index of the effect whose settings dialog is open, or -1
 	settings_scroll: f32,
+	param_focus:   int, // the settings dialog's row the keyboard acts on
+	param_edit:    int, // row whose value is being typed, or -1
+	param_field:   Text_Field,
 	rule_picker:   int, // autoload row whose preset list is open, or -1
+	rule_focus:    int, // the autoload row the keyboard acts on
+	rule_pick_focus: int, // highlighted row of the open preset list
 	autoload_scroll: f32, // the preset list
 	rules_scroll:  f32, // the autoload rows
+	focus:         Main_Focus, // the main screen's control the keyboard is on
+	editor_button: int, // Tab past the effect list: 1 Add effect, 2 Cancel, 3 Save; 0 none
+	settings_button: int, // Tab past the settings: 1 Defaults, 2 Done, 3 Apply and listen; 0 none
+	keyboard_nav:  bool, // Tab was used since the last click: show the focus ring
+	help_open:     bool, // F1: the help over any screen
+	help_scroll:   f32,
 }
 
 SIDE_H   :: CHIP_H + 4 // the small buttons under Activate
@@ -41,15 +56,41 @@ SIDE_GAP :: 6
 
 Actions :: [dynamic]Action
 
+// The main screen's controls in Tab order. Up/Down and type-ahead always move the preset selection.
+Main_Focus :: enum {
+	Select,
+	Primary,
+	Edit,
+	New,
+	Duplicate,
+	Delete,
+	Autoload,
+	Effects,
+	Help,
+	Language,
+}
+
+// Whether the main screen's `f` should draw a focus ring this frame.
+has_focus :: proc(ui: Ui, f: Main_Focus) -> bool {
+	return ui.keyboard_nav && ui.focus == f
+}
+
 read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	if rl.IsKeyPressed(.F1) do ui.help_open, ui.help_scroll = !ui.help_open, 0
+	if ui.help_open {
+		if rl.IsKeyPressed(.ESCAPE) do ui.help_open = false
+		for rl.GetCharPressed() != 0 {}
+		return
+	}
 	if app.screen != ui.screen {
 		ui.screen = app.screen
 		if app.screen == .Editor {
 			field_set(&ui.editor_name, app.editor.name)
 			ui.settings_for = -1
 			ui.editor_scroll = 0
+			ui.editor_in_list, ui.effect_focus = false, 0
 		}
-		ui.rule_picker, ui.autoload_scroll, ui.rules_scroll = -1, 0, 0
+		ui.rule_picker, ui.autoload_scroll, ui.rules_scroll, ui.rule_focus = -1, 0, 0, 0
 	}
 	switch app.screen {
 	case .Main:
@@ -81,34 +122,97 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		}
 		return
 	}
-	// The dialog takes the keyboard. Enter doesn't confirm: a stray Enter must not delete.
+	// The dialog takes the keyboard. Focus starts on Cancel, so a stray Enter doesn't delete; Tab
+	// moves it to "Move to trash".
 	if app.confirm_delete {
 		if rl.IsKeyPressed(.ESCAPE) do append(out, Cancel_Delete{})
 		for rl.GetCharPressed() != 0 {} // drop typed characters, or they'd select a preset afterwards
+		switch dialog_keys() {
+		case .Cancel: append(out, Cancel_Delete{})
+		case .Ok:     append(out, Confirm_Delete{})
+		case .None:
+		}
 		return
 	}
-	if rl.IsKeyPressed(.TAB) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
+	dialog_ok_focused = false
+	ctrl := ctrl_down()
+	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+	// Output/Input: Ctrl+Tab or Left/Right. Tab alone moves the focus, as in the editor and dialogs.
+	if (ctrl && rl.IsKeyPressed(.TAB)) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
 		append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
+	} else if rl.IsKeyPressed(.TAB) {
+		count := len(Main_Focus)
+		ui.focus = Main_Focus((int(ui.focus) + (shift ? count - 1 : 1)) % count)
+		ui.keyboard_nav = true
+		ui.open = false
 	}
+	if rl.IsMouseButtonPressed(.LEFT) do ui.keyboard_nav = false
 	if rl.IsKeyPressed(.F5) do append(out, Refresh{})
 	if rl.IsKeyPressed(.ESCAPE) do ui.open = false
+	if ctrl && rl.IsKeyPressed(.N) do append(out, Ask_Name{.New})
+	if ctrl && rl.IsKeyPressed(.L) do append(out, Open_Autoload{})
+	if ctrl && rl.IsKeyPressed(.B) && app.running && app.job == nil do append(out, Set_Effects{!app.effects_on})
+	// Alt+1..5: the Most used chips, one key each.
+	if rl.IsKeyDown(.LEFT_ALT) || rl.IsKeyDown(.RIGHT_ALT) {
+		for name, i in app.most_used[app.kind] {
+			if rl.IsKeyPressed(rl.KeyboardKey(int(rl.KeyboardKey.ONE) + i)) do append(out, Activate_Named{app.kind, name})
+		}
+		for rl.GetCharPressed() != 0 {}
+		return
+	}
 
+	press := rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || (rl.IsKeyPressed(.SPACE) && ui.focus != .Select)
 	n := len(app.presets[app.kind])
+	// Enter or Space on a focused button presses it.
+	if press && ui.focus != .Select && !ctrl {
+		switch ui.focus {
+		case .Select:
+		case .Primary:
+			if !app.running do append(out, Start{})
+			else do append(out, Activate{})
+		case .Edit:      if n > 0 do append(out, Open_Editor{})
+		case .New:       append(out, Ask_Name{.New})
+		case .Duplicate: if n > 0 do append(out, Ask_Name{.Duplicate})
+		case .Delete:    if n > 0 do append(out, Ask_Delete{})
+		case .Autoload:  append(out, Open_Autoload{})
+		case .Effects:   if app.running && app.job == nil do append(out, Set_Effects{!app.effects_on})
+		case .Help:      ui.help_open, ui.help_scroll = true, 0
+		case .Language:  append(out, Cycle_Language{})
+		}
+		for rl.GetCharPressed() != 0 {}
+		return
+	}
+
 	if n == 0 do return
+	if ctrl && rl.IsKeyPressed(.E) do append(out, Open_Editor{})
+	if ctrl && rl.IsKeyPressed(.D) do append(out, Ask_Name{.Duplicate})
+	if ctrl {
+		for rl.GetCharPressed() != 0 {} // Ctrl+letter isn't type-ahead
+		return
+	}
 	if rl.IsKeyPressed(.DELETE) && !ui.open do append(out, Ask_Delete{})
 	if rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.DOWN) do append(out, Select{min(app.selected + 1, n - 1)})
 	if rl.IsKeyPressed(.UP) || rl.IsKeyPressedRepeat(.UP) do append(out, Select{max(app.selected - 1, 0)})
-	// In the open list Enter only picks, like a click; on the closed select it activates.
+	if rl.IsKeyPressed(.SPACE) && ui.focus == .Select do ui.open = !ui.open
+	// In the open list Enter only picks, like a click; on the closed select it does what the primary
+	// button says.
 	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) {
 		if ui.open do ui.open = false
+		else if !app.running do append(out, Start{})
 		else do append(out, Activate{})
 	}
 	for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() {
+		if c == ' ' do continue
 		if i := next_match(app.presets[app.kind], app.selected, c); i >= 0 do append(out, Select{i})
 	}
 }
 
 draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	help_blocking = ui.help_open
+	defer if ui.help_open {
+		help_blocking = false
+		draw_help(app, ui, fonts)
+	}
 	switch app.screen {
 	case .Main:
 	case .Editor:
@@ -129,7 +233,7 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	modal := app.confirm_delete || app.name_dialog != .None
 	if modal do ui.open = false
 	input_blocked = modal
-	draw_header(app, fonts, out)
+	draw_header(app, ui^, fonts, out)
 	if len(app.presets[app.kind]) == 0 {
 		ui.open = false
 		text(fonts.body, fmt.tprintf(tr(.No_Presets), tr(KIND_LOWER_MSG[app.kind])), {PAD, LIST_Y + 24}, TEXT)
@@ -138,15 +242,22 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	} else {
 		draw_select(app, ui, fonts)
 		draw_primary(app, ui^, fonts, out)
-		draw_effects(app, fonts)
+		y := draw_effects(app, fonts)
 		draw_side_buttons(app, ui^, fonts, out)
-		draw_active_line(app, fonts)
-		draw_most_used(app, ui^, fonts, out)
+		y = draw_active_line(app, fonts, y)
+		draw_most_used(app, ui^, fonts, out, y)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
-	draw_footer(app, fonts, reserve = AUTOLOAD_W + 8)
+	// Language is set once and rarely touched again, and Help is there when needed: quiet footer buttons.
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	if button(fonts.small, {w - PAD - AUTOLOAD_W, h - FOOTER_H + 10, AUTOLOAD_W, SIDE_H}, tr(.Autoload_Button), enabled = !ui.open) do append(out, Open_Autoload{})
+	lang_label := fmt.tprintf("%s: %s", tr(.Language), language_label(language))
+	lang_w := measure(fonts.small, lang_label) + 28
+	help_w := measure(fonts.small, tr(.Help_Button)) + measure(fonts.small, "F1") + 40
+	draw_footer(app, fonts, reserve = lang_w + help_w + 16)
+	if button(fonts.small, {w - PAD - lang_w, h - FOOTER_H + 10, lang_w, SIDE_H}, lang_label, enabled = !ui.open, focused = has_focus(ui^, .Language)) do append(out, Cycle_Language{})
+	if button(fonts.small, {w - PAD - lang_w - 8 - help_w, h - FOOTER_H + 10, help_w, SIDE_H}, tr(.Help_Button), enabled = !ui.open, shortcut = "F1", focused = has_focus(ui^, .Help)) {
+		ui.help_open, ui.help_scroll = true, 0
+	}
 	input_blocked = false
 	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
 	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
@@ -157,20 +268,20 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 @(private = "file")
 draw_side_buttons :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, EFFECTS_Y - 2, PRIMARY_W, SIDE_H}
-	if button(fonts.small, r, tr(.Edit_Button), enabled = !ui.open) do append(out, Open_Editor{})
+	if button(fonts.small, r, tr(.Edit_Button), enabled = !ui.open, shortcut = "Ctrl+E", focused = has_focus(ui, .Edit)) do append(out, Open_Editor{})
 	r.y += SIDE_H + SIDE_GAP
-	if button(fonts.small, r, tr(.New_Button), enabled = !ui.open) do append(out, Ask_Name{.New})
+	if button(fonts.small, r, tr(.New_Button), enabled = !ui.open, shortcut = "Ctrl+N", focused = has_focus(ui, .New)) do append(out, Ask_Name{.New})
 	r.y += SIDE_H + SIDE_GAP
-	if button(fonts.small, r, tr(.Duplicate_Button), enabled = !ui.open) do append(out, Ask_Name{.Duplicate})
+	if button(fonts.small, r, tr(.Duplicate_Button), enabled = !ui.open, shortcut = "Ctrl+D", focused = has_focus(ui, .Duplicate)) do append(out, Ask_Name{.Duplicate})
 	r.y += SIDE_H + SIDE_GAP
-	if button(fonts.small, r, tr(.Delete_Button), enabled = !ui.open) do append(out, Ask_Delete{})
+	if button(fonts.small, r, tr(.Delete_Button), enabled = !ui.open, shortcut = tr(.Delete_Key), focused = has_focus(ui, .Delete)) do append(out, Ask_Delete{})
 }
 
 // Dims the screen and draws an empty dialog box of the given content height, centred; returns the box.
-dialog_box :: proc(content_h: f32) -> rl.Rectangle {
+dialog_box :: proc(content_h: f32, width: f32 = 460) -> rl.Rectangle {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawRectangleRec({0, 0, w, h}, rl.Color{0, 0, 0, 160})
-	box_w := min(460, w - 2 * PAD)
+	box_w := min(width, w - 2 * PAD)
 	box_h := 24 + content_h + 20 + 36 + 24 // padding, content, gap, buttons, padding
 	box := rl.Rectangle{(w - box_w) / 2, (h - box_h) / 2, box_w, box_h}
 	rl.DrawRectangleRounded(box, 8 / box_h, 6, FIELD)
@@ -178,8 +289,33 @@ dialog_box :: proc(content_h: f32) -> rl.Rectangle {
 	return box
 }
 
-// The two buttons at a dialog's bottom right: Cancel and the action.
-dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false, cancel_label := "") -> (cancel, ok: bool) {
+// Which of a confirmation dialog's two buttons has the keyboard: Cancel unless Tab moved it.
+dialog_ok_focused: bool
+
+Dialog_Key :: enum {
+	None,
+	Cancel,
+	Ok,
+}
+
+// Keys for a confirmation dialog: Tab or Left/Right move between its buttons, Enter or Space press the
+// focused one. Esc is the caller's.
+dialog_keys :: proc() -> Dialog_Key {
+	if rl.IsKeyPressed(.TAB) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) do dialog_ok_focused = !dialog_ok_focused
+	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) {
+		return dialog_ok_focused ? .Ok : .Cancel
+	}
+	return .None
+}
+
+ctrl_down :: proc() -> bool {
+	return rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
+}
+
+// The two buttons at a dialog's bottom right: Cancel and the action. With `keyboard`, the one that
+// dialog_keys would press gets a focus ring.
+// With `safe_is_ok`, the action is the safe choice, so focus starts there instead of on Cancel.
+dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false, cancel_label := "", keyboard := false, safe_is_ok := false) -> (cancel, ok: bool) {
 	cancel_text := cancel_label if cancel_label != "" else tr(.Cancel)
 	bw := max(150, measure(fonts.body, action) + 40)
 	cw := max(110, measure(fonts.body, cancel_text) + 40)
@@ -187,19 +323,45 @@ dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled 
 	cancel_r := rl.Rectangle{ok_r.x - 8 - cw, ok_r.y, cw, 36}
 	cancel = button(fonts.body, cancel_r, cancel_text)
 	ok = button(fonts.body, ok_r, action, enabled = enabled, primary = !danger, danger = danger)
+	if keyboard do focus_ring(dialog_ok_focused != safe_is_ok ? ok_r : cancel_r)
 	return
 }
 
-// A dialog with a scrolling list to pick one item from; `muted` items (if given) are drawn dimmer.
+// Set by picker_keys when the highlight moved, so list_picker scrolls it into view (only then: the
+// wheel must still be free to scroll away from it).
+picker_moved: bool
+
+// Keys for a list_picker: Up/Down move the highlight, a letter jumps to the next item starting with
+// it, Enter picks. Returns the index picked, or -1. Esc is the caller's.
+picker_keys :: proc(focus: ^int, items: []string) -> int {
+	if len(items) == 0 do return -1
+	key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
+	before := focus^
+	if key(.DOWN) do focus^ += 1
+	if key(.UP) do focus^ -= 1
+	for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() {
+		if i := next_match(items, focus^, c); i >= 0 do focus^ = i
+	}
+	focus^ = clamp(focus^, 0, len(items) - 1)
+	if focus^ != before do picker_moved = true
+	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) do return focus^
+	return -1
+}
+
+// A dialog with a scrolling list to pick one item from; `muted` items (if given) are drawn dimmer;
+// `focus` is the keyboard's highlight (see picker_keys). Optional per item: `tags`, a small note on the
+// right ("current"), and `details`, a line about the highlighted (or hovered) item under the list.
 // Returns the index clicked, or -1, and whether Cancel was pressed.
-list_picker :: proc(scroll: ^f32, fonts: Fonts, title: string, items: []string, muted: []bool = nil) -> (picked: int, cancel: bool) {
+list_picker :: proc(scroll: ^f32, focus: int, fonts: Fonts, title: string, items: []string, muted: []bool = nil, tags: []string = nil, details: []string = nil) -> (picked: int, cancel: bool) {
 	PICK_ROW_H :: 34
 	picked = -1
 	h := f32(rl.GetScreenHeight())
+	line_h := f32(fonts.small.baseSize) * 1.4
 	title_h := f32(fonts.body.baseSize) + 14
-	list_h := clamp(h - 2 * PAD - 24 - title_h - 20 - 36 - 24, PICK_ROW_H * 2, PICK_ROW_H * 8)
+	below_h := 10 + line_h + (details != nil ? 2 * line_h + 4 : 0) // key hint, and room for two lines of details
+	list_h := clamp(h - 2 * PAD - 24 - title_h - below_h - 20 - 36 - 24, PICK_ROW_H * 2, PICK_ROW_H * 8)
 	list_h = min(list_h, f32(len(items) * PICK_ROW_H))
-	box := dialog_box(title_h + list_h)
+	box := dialog_box(title_h + list_h + below_h, details != nil ? 540 : 460)
 	text(fonts.body, fit(fonts.body, title, box.width - 48), {box.x + 24, box.y + 24}, TEXT)
 
 	list := rl.Rectangle{box.x + 24, box.y + 24 + title_h, box.width - 48, list_h}
@@ -207,17 +369,35 @@ list_picker :: proc(scroll: ^f32, fonts: Fonts, title: string, items: []string, 
 	m := rl.GetMousePosition()
 	in_list := rl.CheckCollisionPointRec(m, list)
 	if in_list do scroll^ -= rl.GetMouseWheelMove() * PICK_ROW_H
+	if picker_moved {
+		picker_moved = false
+		top := f32(focus * PICK_ROW_H)
+		if top < scroll^ do scroll^ = top
+		if top + PICK_ROW_H > scroll^ + list_h do scroll^ = top + PICK_ROW_H - list_h
+	}
 	scroll^ = clamp(scroll^, 0, max(content_h - list_h, 0))
 
 	rl.DrawRectangleRec(list, BG)
+	shown := focus // whose details show: the hovered item, else the highlighted one
 	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
 	for item, i in items {
 		row := rl.Rectangle{list.x, list.y + f32(i * PICK_ROW_H) - scroll^, list.width - 10, PICK_ROW_H}
 		if row.y + row.height < list.y || row.y > list.y + list.height do continue
 		hovered := in_list && rl.CheckCollisionPointRec(m, row)
-		if hovered do rl.DrawRectangleRec(row, ROW_HOVER)
+		if hovered do shown = i
+		if i == focus {
+			rl.DrawRectangleRec(row, ROW_SELECTED)
+			rl.DrawRectangleRec({row.x, row.y, 3, row.height}, TEXT)
+		} else if hovered {
+			rl.DrawRectangleRec(row, ROW_HOVER)
+		}
 		dim := muted != nil && muted[i]
-		text(fonts.body, fit(fonts.body, item, row.width - 24), {row.x + 12, row.y + (PICK_ROW_H - f32(fonts.body.baseSize)) / 2}, dim ? MUTED : TEXT)
+		tag := tags[i] if tags != nil else ""
+		tag_w := tag != "" ? measure(fonts.small, tag) + 16 : 0
+		if tag != "" do text(fonts.small, tag, {row.x + row.width - 12 - measure(fonts.small, tag), row.y + (PICK_ROW_H - f32(fonts.small.baseSize)) / 2}, MUTED)
+		text(fonts.body, fit(fonts.body, item, row.width - 24 - tag_w), {row.x + 12, row.y + (PICK_ROW_H - f32(fonts.body.baseSize)) / 2}, dim ? MUTED : TEXT)
+		// A muted first item ("No rule") is a choice of a different kind: a rule under it sets it apart.
+		if dim && i == 0 do rl.DrawLineV({row.x + 12, row.y + PICK_ROW_H - 0.5}, {row.x + row.width - 12, row.y + PICK_ROW_H - 0.5}, DIVIDER)
 		if hovered && rl.IsMouseButtonReleased(.LEFT) do picked = i
 	}
 	rl.EndScissorMode()
@@ -227,6 +407,12 @@ list_picker :: proc(scroll: ^f32, fonts: Fonts, title: string, items: []string, 
 		rl.DrawRectangleRounded({list.x + list.width - 6, thumb_y + 2, 4, thumb_h - 4}, 1, 4, MUTED)
 	}
 	rl.DrawRectangleLinesEx(list, 1, LINE)
+	y := list.y + list_h + 10
+	if details != nil {
+		if shown >= 0 && shown < len(details) do text_wrapped(fonts.small, details[shown], {list.x, y}, list.width, TEXT)
+		y += 2 * line_h + 4
+	}
+	text(fonts.small, fit(fonts.small, tr(.Picker_Keys_Hint), list.width), {list.x, y}, MUTED)
 
 	cancel_r := rl.Rectangle{box.x + box.width - 24 - 110, box.y + box.height - 24 - 36, 110, 36}
 	cancel = button(fonts.body, cancel_r, tr(.Cancel))
@@ -288,14 +474,14 @@ draw_delete_dialog :: proc(app: App, fonts: Fonts, out: ^Actions) {
 		text_wrapped(fonts.small, tr(.Delete_Active_Warning), {x, y}, inner, ERROR)
 	}
 
-	cancel, ok := dialog_buttons(box, fonts, tr(.Move_To_Trash), danger = true)
+	cancel, ok := dialog_buttons(box, fonts, tr(.Move_To_Trash), danger = true, keyboard = true)
 	if cancel do append(out, Cancel_Delete{})
 	if ok do append(out, Confirm_Delete{})
 }
 
 // Title, engine indicator, Output/Input switch, language and Refresh.
 @(private = "file")
-draw_header :: proc(app: App, fonts: Fonts, out: ^Actions) {
+draw_header :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	w := f32(rl.GetScreenWidth())
 	text(fonts.title, tr(.Title), {PAD, PAD}, TEXT)
 	engine := tr(app.running ? .Engine_Running : .Engine_Stopped)
@@ -309,18 +495,23 @@ draw_header :: proc(app: App, fonts: Fonts, out: ^Actions) {
 	// Room for the longer label, so the switch doesn't shift when its label changes.
 	toggle_w := TOGGLE_W + 10 + max(measure(fonts.small, tr(.Effects_On)), measure(fonts.small, tr(.Effects_Off)))
 	r := rl.Rectangle{dot_x - 24 - toggle_w, PAD + 3, toggle_w, 24}
+	if has_focus(ui, .Effects) do focus_ring(r)
 	if toggle(fonts.small, r, label, app.effects_on, enabled = app.running && app.job == nil) {
 		append(out, Set_Effects{!app.effects_on})
 	}
 
+	kind_switch(app, fonts, out)
+	// The preset list re-reads itself with each poll, so Refresh is only F5 now.
+	autoload_w := max(AUTOLOAD_W, measure(fonts.body, tr(.Autoload_Button)) + measure(fonts.small, "Ctrl+L") + 56)
+	if button(fonts.body, {w - PAD - autoload_w, 84, autoload_w, 32}, tr(.Autoload_Button), shortcut = "Ctrl+L", focused = has_focus(ui, .Autoload)) do append(out, Open_Autoload{})
+}
+
+// Output / Input: the on segment is lighter with a bright border, the other one's label greyed.
+kind_switch :: proc(app: App, fonts: Fonts, out: ^Actions) {
 	for kind, i in Kind {
-		if button(fonts.body, {PAD + f32(i) * 110, 84, 110, 32}, tr(KIND_MSG[kind]), selected = kind == app.kind) {
-			append(out, Switch_Kind{kind})
-		}
+		on := kind == app.kind
+		if button(fonts.body, {PAD + f32(i) * 110, 84, 110, 32}, tr(KIND_MSG[kind]), selected = on, quiet = !on) do append(out, Switch_Kind{kind})
 	}
-	if button(fonts.body, {w - PAD - 110, 84, 110, 32}, tr(.Refresh)) do append(out, Refresh{})
-	lang_label := fmt.tprintf("%s: %s", tr(.Language), language_label(language))
-	if button(fonts.body, {w - PAD - 110 - 8 - 160, 84, 160, 32}, lang_label) do append(out, Cycle_Language{})
 }
 
 // Closed select: the chosen preset, an "Active" tag if it's the one loaded, and a chevron.
@@ -332,13 +523,14 @@ draw_select :: proc(app: App, ui: ^Ui, fonts: Fonts) {
 
 	box_hover := !ui.open && rl.CheckCollisionPointRec(mouse, box)
 	rl.DrawRectangleRounded(box, 0.2, 6, box_hover ? ROW_HOVER : FIELD)
-	rl.DrawRectangleRoundedLinesEx(box, 0.2, 6, 1, ui.open || box_hover ? ACCENT : LINE)
-	name_w := box.width - 14 - 36 - (name == active ? tag_width(fonts) : 8)
-	text(fonts.body, fit(fonts.body, name, name_w), {box.x + 14, box.y + (SELECT_H - f32(fonts.body.baseSize)) / 2}, TEXT)
+	rl.DrawRectangleRoundedLinesEx(box, 0.2, 6, 1, ui.open ? TEXT : box_hover ? MUTED : LINE)
+	if has_focus(ui^, .Select) do focus_ring(box)
+	// No "Active" tag here: the button next to it already says so.
+	_ = active
+	text(fonts.body, fit(fonts.body, name, box.width - 14 - 44), {box.x + 14, box.y + (SELECT_H - f32(fonts.body.baseSize)) / 2}, TEXT)
 	cx, cy := box.x + box.width - 20, box.y + SELECT_H / 2
 	if ui.open do rl.DrawTriangle({cx - 5, cy + 3}, {cx + 5, cy + 3}, {cx, cy - 3}, MUTED)
 	else do rl.DrawTriangle({cx - 5, cy - 3}, {cx, cy + 3}, {cx + 5, cy - 3}, MUTED)
-	if name == active do active_tag(fonts.small, box.x + box.width - 36, box.y, SELECT_H)
 
 	// Toggle on release over the box, like the buttons; a press elsewhere closes it.
 	if rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(mouse, box) {
@@ -357,6 +549,7 @@ draw_select :: proc(app: App, ui: ^Ui, fonts: Fonts) {
 @(private = "file")
 draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, LIST_Y, PRIMARY_W, SELECT_H}
+	if has_focus(ui, .Primary) do focus_ring(r)
 	switch {
 	case app.job != nil && app.job.kind == .Load:
 		button(fonts.body, r, tr(.Activating), enabled = false)
@@ -367,58 +560,90 @@ draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	case !app.running:
 		if button(fonts.body, r, tr(.Start), enabled = !ui.open, primary = true) do append(out, Start{})
 	case app.presets[app.kind][app.selected] == app.active[app.kind]:
-		button(fonts.body, r, tr(.Active), enabled = false)
+		// A state, not a disabled button: the dot and word the list uses for the loaded preset.
+		rl.DrawRectangleRounded(r, 8 / r.height, 6, FIELD)
+		label_w := measure(fonts.body, tr(.Active))
+		x := r.x + (r.width - label_w - 14) / 2
+		rl.DrawCircleV({x + 4, r.y + r.height / 2}, 4, ACCENT)
+		text(fonts.body, tr(.Active), {x + 14, r.y + (r.height - f32(fonts.body.baseSize)) / 2}, TEXT)
 	case:
 		if button(fonts.body, r, tr(.Activate), enabled = !ui.open, primary = true) do append(out, Activate{})
 	}
 }
 
-// The selected preset's effects, in order, as chips: one line, then "+N" for the rest.
+// The selected preset's effects as a chain, in processing order: chips joined by arrows, wrapping
+// up to CHAIN_LINES lines, then "+N" for the rest. Returns the y below it.
 @(private = "file")
-draw_effects :: proc(app: App, fonts: Fonts) {
+draw_effects :: proc(app: App, fonts: Fonts) -> f32 {
 	y := f32(EFFECTS_Y)
 	x, right := f32(PAD), PAD + select_rect().width // the select's width, so the open dropdown covers it
 	text(fonts.small, tr(.Effects_Label), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
 	x += measure(fonts.small, tr(.Effects_Label)) + 10
+	left := x
+	bottom := y + CHIP_H + 16
 
 	info, known := selected_effects(app)
 	switch {
 	case !known:
-		return
+		return bottom
 	case !info.ok:
 		text(fonts.small, tr(.Effects_Unreadable), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, ERROR)
-		return
+		return bottom
 	case len(info.list) == 0:
 		text(fonts.small, tr(.No_Effects), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
-		return
+		return bottom
 	}
+	line := 1
 	for e, i in info.list {
-		label := effect_label(e.id)
+		label := fit(fonts.small, effect_label(e.id), right - left - 40)
 		w := chip_width(fonts.small, label)
-		// Keep room for a "+N" chip unless this is the last effect.
+		lead := i > 0 ? f32(CHAIN_GAP) : 0
+		// On the last line, keep room for a "+N" chip unless this is the last effect.
 		rest := len(info.list) - i - 1
-		reserve := rest > 0 ? 8 + chip_width(fonts.small, fmt.tprintf("+%d", rest)) : 0
-		if x + w + reserve > right {
-			chip(fonts.small, fmt.tprintf("+%d", len(info.list) - i), {x, y}, muted = true)
-			return
+		reserve := rest > 0 && line == CHAIN_LINES ? CHAIN_GAP + chip_width(fonts.small, fmt.tprintf("+%d", rest)) : 0
+		if x + lead + w + reserve > right {
+			if line == CHAIN_LINES {
+				chain_arrow({x + 4, y + CHIP_H / 2})
+				chip(fonts.small, fmt.tprintf("+%d", len(info.list) - i), {x + CHAIN_GAP, y}, muted = true)
+				break
+			}
+			line += 1
+			x, y = left, y + CHIP_H + 8
 		}
-		x += chip(fonts.small, label, {x, y}, muted = !e.enabled, struck = !e.enabled) + 8
+		// Arrows only between chips on one line; a wrapped line just continues the chain.
+		if i > 0 && x != left {
+			chain_arrow({x + 4, y + CHIP_H / 2})
+			x += CHAIN_GAP
+		}
+		x += chip(fonts.small, label, {x, y}, muted = !e.enabled, struck = !e.enabled)
 	}
+	return y + CHIP_H + 16
+}
+
+// The small arrow between two effects of the chain, pointing the way the sound flows.
+@(private = "file")
+chain_arrow :: proc(at: rl.Vector2) {
+	rl.DrawLineEx({at.x, at.y}, {at.x + 11, at.y}, 1.5, LINE)
+	rl.DrawTriangle({at.x + 14, at.y}, {at.x + 9, at.y - 3.5}, {at.x + 9, at.y + 3.5}, LINE)
 }
 
 // One click on a frequent preset activates it. Hidden when EasyEffects has no most-used list yet.
 @(private = "file")
-draw_most_used :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
+draw_most_used :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions, y: f32) {
 	names := app.most_used[app.kind]
 	if len(names) == 0 do return
-	y := f32(MOST_USED_Y)
 	x, right := f32(PAD), PAD + select_rect().width // covered by the open dropdown, like the rows above
 	text(fonts.small, tr(.Most_Used), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
 	x += measure(fonts.small, tr(.Most_Used)) + 10
 	enabled := app.running && app.job == nil && !ui.open
-	for name in names {
+	for name, i in names {
 		label := fit(fonts.small, name, 140)
-		if x + chip_width(fonts.small, label) > right do break
+		rest := len(names) - i - 1
+		reserve := rest > 0 ? 8 + chip_width(fonts.small, fmt.tprintf("+%d", rest)) : 0
+		if x + chip_width(fonts.small, label) + reserve > right {
+			chip(fonts.small, fmt.tprintf("+%d", len(names) - i), {x, y}, muted = true) // not dropped silently
+			break
+		}
 		w, clicked := chip_button(fonts.small, label, {x, y}, current = name == app.active[app.kind], enabled = enabled)
 		if clicked {
 			append(out, Select{index_of(app.presets[app.kind], name)})
@@ -428,12 +653,13 @@ draw_most_used :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	}
 }
 
-// What EasyEffects has loaded right now.
+// What EasyEffects has loaded right now, when the screen doesn't already say it: hidden while the
+// selected preset is the loaded one (the button reads "Active"), unless effects are off. Returns the y below.
 @(private = "file")
-draw_active_line :: proc(app: App, fonts: Fonts) {
-	y := f32(ACTIVE_Y)
+draw_active_line :: proc(app: App, fonts: Fonts, y: f32) -> f32 {
 	dot := rl.Vector2{PAD + 4, y + f32(fonts.body.baseSize) / 2}
 	active := app.active[app.kind]
+	selected := app.presets[app.kind][app.selected]
 	switch {
 	case app.starting:
 		rl.DrawCircleV(dot, 4, MUTED)
@@ -441,19 +667,22 @@ draw_active_line :: proc(app: App, fonts: Fonts) {
 	case !app.running:
 		rl.DrawCircleV(dot, 4, ERROR)
 		text(fonts.body, tr(.Unknown_Active), {PAD + 16, y}, MUTED)
+	case active == selected && app.effects_on:
+		return y + 36 // keep the line's room, so Most used doesn't jump when the selection changes
 	case active != "":
 		rl.DrawCircleV(dot, 4, ACCENT)
 		// Accent for a moment after a load, so the result shows where the user is looking.
 		just := app.now - app.activated_at < 2.5
-		// Kept to the select's width, so the open dropdown fully covers it.
 		line := fmt.tprintf(tr(.Active_Preset), active)
 		// Says so when effects are off, so silence isn't mistaken for a broken preset.
 		if !app.effects_on do line = fmt.tprintf("%s · %s", line, tr(.Effects_Off_Note))
+		// Kept to the select's width, so the open dropdown fully covers it.
 		line = fit(fonts.body, line, select_rect().width - 16)
 		text(fonts.body, line, {PAD + 16, y}, just ? ACCENT : TEXT)
 	case:
 		text(fonts.body, tr(.No_Active), {PAD, y}, MUTED)
 	}
+	return y + 36
 }
 
 @(private = "file")
@@ -484,6 +713,8 @@ draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if item == active do active_tag(fonts.small, row.x + row.width - 36, row.y, ROW_H)
 
 		if hovered && rl.IsMouseButtonReleased(.LEFT) {
+			// Only selects: Edit, Duplicate and Delete act on the selection without playing it first.
+			// Activate (or Enter) plays it; the Most used chips and the tray are the one-click paths.
 			append(out, Select{i})
 			ui.open = false
 		}
@@ -510,8 +741,16 @@ draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0) {
 	case .Editor:   hint = tr(.Editor_Keys_Hint)
 	case .Autoload: hint = tr(.Autoload_Keys_Hint)
 	}
-	footer := app.status if app.status != "" else hint
-	text(fonts.small, fit(fonts.small, footer, w - 2 * PAD - reserve), {PAD, h - FOOTER_H + 16}, app.status_error ? ERROR : MUTED)
+	room := w - 2 * PAD - reserve
+	if app.status != "" {
+		// A result is news: bright, with a dot (green for done, red for a problem), not a muted hint.
+		rl.DrawCircleV({PAD + 4, h - FOOTER_H + 16 + f32(fonts.small.baseSize) / 2}, 4, app.status_error ? ERROR : ACCENT)
+		text(fonts.small, fit(fonts.small, app.status, room - 16), {PAD + 16, h - FOOTER_H + 16}, app.status_error ? ERROR : TEXT)
+		return
+	}
+	// A hint cut mid-word helps nobody: when the window is too narrow, point to the full list in F1.
+	if measure(fonts.small, hint) > room do hint = tr(.Keys_More)
+	text(fonts.small, fit(fonts.small, hint, room), {PAD, h - FOOTER_H + 16}, MUTED)
 }
 
 // Keeps the selection visible in the open dropdown after the keyboard moves it.
@@ -545,4 +784,43 @@ max_scroll :: proc(app: App, list: rl.Rectangle) -> f32 {
 @(private = "file")
 tag_width :: proc(fonts: Fonts) -> f32 {
 	return measure(fonts.small, tr(.Active)) + 24
+}
+
+// The help: what each screen does and its keys, one paragraph per line of Help_Text; scrolls with the
+// wheel when the window is short. F1 or Esc closes it.
+@(private = "file")
+draw_help :: proc(app: App, ui: ^Ui, fonts: Fonts) {
+	h := f32(rl.GetScreenHeight())
+	box_w := min(560, f32(rl.GetScreenWidth()) - 2 * PAD)
+	inner := box_w - 48
+	content_h: f32
+	// The paragraph about the screen it was opened from comes first, so the help is about here.
+	paras := strings.split_lines(tr(.Help_Text), context.temp_allocator)
+	first := 0
+	switch app.screen {
+	case .Main:     first = 0
+	case .Editor:   first = 1 if ui.settings_for < 0 else 2
+	case .Autoload: first = 3
+	}
+	if first < len(paras) do paras[0], paras[first] = paras[first], paras[0]
+	for para in paras do content_h += text_wrapped(fonts.small, para, {}, inner, TEXT, draw = false) + 8
+	title_h := f32(fonts.body.baseSize) + 14
+	view_h := min(content_h, h - 2 * PAD - 24 - title_h - 20 - 36 - 24)
+	box := dialog_box(title_h + view_h, box_w)
+	x := box.x + 24
+	text(fonts.body, tr(.Help_Title), {x, box.y + 24}, TEXT)
+	area := rl.Rectangle{x, box.y + 24 + title_h, inner, view_h}
+	if rl.CheckCollisionPointRec(rl.GetMousePosition(), area) do ui.help_scroll -= rl.GetMouseWheelMove() * 40
+	ui.help_scroll = clamp(ui.help_scroll, 0, max(content_h - view_h, 0))
+	rl.BeginScissorMode(i32(area.x), i32(area.y), i32(area.width + 8), i32(area.height))
+	y := area.y - ui.help_scroll
+	for para, i in paras do y += text_wrapped(fonts.small, para, {x, y}, inner, i == 0 ? TEXT : MUTED) + 8
+	rl.EndScissorMode()
+	if content_h > view_h {
+		thumb_h := max(view_h * view_h / content_h, 24)
+		thumb_y := area.y + (view_h - thumb_h) * ui.help_scroll / (content_h - view_h)
+		rl.DrawRectangleRounded({area.x + area.width + 10, thumb_y, 4, thumb_h}, 1, 4, MUTED)
+	}
+	close_r := rl.Rectangle{box.x + box.width - 24 - 110, box.y + box.height - 24 - 36, 110, 36}
+	if button(fonts.body, close_r, tr(.Done)) do ui.help_open = false
 }

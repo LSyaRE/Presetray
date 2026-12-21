@@ -6,6 +6,7 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -64,8 +65,20 @@ Editor :: struct {
 	original:        []Effect, // as opened, for the unsaved-changes check
 	mtime:           time.Time, // the file's, when opened
 	confirm_discard: bool, // the "Discard changes?" dialog is open
+	conflict:        bool, // Save found the file changed on disk: the "Save as a copy / Reload" dialog is open
 	values:          map[string]f64, // settings in the file, "<effect key>/<setting>"; keys owned
 	changed:         map[string]f64, // settings changed here, same keys; keys owned
+	history:         [dynamic]Editor_Snapshot, // the effects and settings before each change, for Undo
+	last_change:     string, // owned; what the last snapshot was for, so a slider drag is one step
+	backup:          []byte, // owned; the file as opened, to undo "Apply and listen" on Cancel
+	listened:        bool, // "Apply and listen" wrote the file and loaded it
+	prev_active:     string, // owned; what EasyEffects had loaded before the first listen, loaded again on Cancel
+}
+
+// The editable part of an Editor, as it was before one change.
+Editor_Snapshot :: struct {
+	effects: []Effect, // keys owned
+	changed: map[string]f64, // keys owned
 }
 
 MOST_USED_MAX :: 5
@@ -99,6 +112,11 @@ Action :: union {
 	Open_Editor,
 	Set_Editor_Name,
 	Toggle_Effect,
+	Reset_Effect,
+	Undo_Editor,
+	Save_Copy,
+	Reload_Editor,
+	Show_Note,
 	Move_Effect,
 	Add_Effect,
 	Remove_Effect,
@@ -109,6 +127,7 @@ Action :: union {
 	Open_Autoload,
 	Close_Autoload,
 	Set_Rule,
+	Activate_Named,
 }
 
 Switch_Kind :: struct {
@@ -150,20 +169,36 @@ Add_Effect :: struct {
 Remove_Effect :: struct {
 	index: int,
 }
+Reset_Effect :: struct {
+	effect_key: string, // every setting of this effect back to EasyEffects' default, as one undo step
+}
+Undo_Editor :: struct {} // takes back the last change to the effects or their settings
+Save_Copy :: struct {} // after a conflict: the edit goes to a new preset, the changed file stays as it is
+Reload_Editor :: struct {} // after a conflict: drop the edit and open the file as it is now
+Show_Note :: struct {
+	text:  string, // a message from the view, such as why a typed value wasn't taken
+	error: bool,
+}
 Set_Param :: struct {
 	effect_key, param: string, // "bass_enhancer#0", "amount"
 	value:             f64, // booleans as 0 or 1; clamped to the setting's range here
 }
-Save_Editor :: struct {}
+Save_Editor :: struct {
+	listen: bool, // also load it in EasyEffects and keep the editor open, to hear the change
+}
 Close_Editor :: struct {
 	discard: bool, // false: asks first if there are unsaved changes
 }
 Cancel_Discard :: struct {}
 Open_Autoload :: struct {}
 Close_Autoload :: struct {}
+Activate_Named :: struct {
+	kind: Kind,
+	name: string, // load this preset (the tray's menu)
+}
 Set_Rule :: struct {
-	row:    int,
-	preset: string, // "" removes the rule
+	device, route: string, // the row, by what it is: rows can be re-read while the picker is open
+	preset:        string, // "" removes the rule
 }
 
 app_init :: proc(app: ^App, poller: ^Poller) {
@@ -176,6 +211,7 @@ app_init :: proc(app: ^App, poller: ^Poller) {
 
 update :: proc(app: ^App, action: Action) {
 	defer load_selected_effects(app) // the selection or the files may have changed
+	if app.screen == .Editor do remember_change(app, action)
 	switch a in action {
 	case Switch_Kind:
 		if a.kind == app.kind do return
@@ -193,7 +229,7 @@ update :: proc(app: ^App, action: Action) {
 	case Cycle_Language:
 		next := Language_Setting((int(language) + 1) % len(Language_Setting))
 		set_language(next)
-		if err := save_language(next); err != nil do set_status(app, true, tr(.Language_Save_Failed), err)
+		if err := save_language(next); err != nil do set_status(app, true, tr(.Language_Save_Failed), os.error_string(err))
 		else do set_status(app, false, tr(.Language_Saved))
 	case Activate:
 		presets := app.presets[app.kind]
@@ -202,6 +238,12 @@ update :: proc(app: ^App, action: Action) {
 		if name == app.active[app.kind] do return
 		app.job = job_start({kind = .Load, name = name})
 		poller_bump(app.poller) // a poll from before the load would show the old preset
+	case Activate_Named:
+		if !app.running || app.job != nil || index_of(app.presets[a.kind], a.name) < 0 do return
+		if a.name == app.active[a.kind] do return
+		if a.kind == app.kind do app.selected = index_of(app.presets[a.kind], a.name)
+		app.job = job_start({kind = .Load, name = a.name})
+		poller_bump(app.poller)
 	case Set_Effects:
 		if !app.running || app.job != nil || a.on == app.effects_on do return
 		app.effects_on = a.on // show it at once; the job's read puts it back if the command fails
@@ -235,7 +277,7 @@ update :: proc(app: ^App, action: Action) {
 		else do err = duplicate_preset(app.kind, app.presets[app.kind][app.selected], name)
 		app.name_dialog = .None
 		if err != nil {
-			set_status(app, true, tr(.Create_Failed), name, err)
+			set_status(app, true, tr(.Create_Failed), name, os.error_string(err))
 			return
 		}
 		set_status(app, false, tr(.Created), name)
@@ -248,14 +290,16 @@ update :: proc(app: ^App, action: Action) {
 		effects, ok := preset_effects(app.kind, name)
 		mtime, has_mtime := preset_mtime(app.kind, name)
 		values, has_values := preset_param_values(app.kind, name)
-		if !ok || !has_mtime || !has_values {
+		backup, has_backup := read_preset_file(app.kind, name)
+		if !ok || !has_mtime || !has_values || !has_backup {
+			delete(backup)
 			effects_destroy(effects)
 			for k in values do delete(k)
 			delete(values)
 			set_status(app, true, tr(.Open_Failed), name)
 			return
 		}
-		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime, values = values}
+		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime, values = values, backup = backup}
 		for e in effects do append(&app.editor.effects, Effect{strings.clone(e.key), "", e.enabled})
 		for &e in app.editor.effects do e.id, _, _ = strings.partition(e.key, "#")
 		app.screen = .Editor
@@ -279,37 +323,71 @@ update :: proc(app: ^App, action: Action) {
 		append(&app.editor.effects, Effect{key, id, true})
 	case Remove_Effect:
 		if app.screen != .Editor || a.index < 0 || a.index >= len(app.editor.effects) do return
+		// Said with the way back: the row just vanishes otherwise.
+		set_status(app, false, tr(.Removed_Undo), effect_label(app.editor.effects[a.index].id))
 		delete(app.editor.effects[a.index].key)
 		ordered_remove(&app.editor.effects, a.index)
-	case Set_Param:
+	case Reset_Effect:
 		if app.screen != .Editor do return
 		id, _, _ := strings.partition(a.effect_key, "#")
-		info := param_info(id, a.param) or_break
-		value := clamp(a.value, info.min, info.max)
-		if info.type != .Float do value = math.round(value)
-		key := fmt.tprintf("%s/%s", a.effect_key, a.param)
-		original, in_file := app.editor.values[key]
-		if !in_file do original = info.default
-		if value == original {
-			// Back to what the file has: no longer a change.
-			if old, _, found := delete_key_entry(&app.editor.changed, key); found do delete(old)
-		} else if key in app.editor.changed {
-			app.editor.changed[key] = value
-		} else {
-			app.editor.changed[strings.clone(key)] = value
+		for p in effect_params(id) do set_param(app, a.effect_key, p.key, p.default)
+		set_status(app, false, tr(.Reset_Undo), effect_label(id))
+	case Show_Note:
+		set_status(app, a.error, "%s", a.text)
+	case Save_Copy:
+		e := &app.editor
+		if app.screen != .Editor || !e.conflict do return
+		e.conflict = false
+		base := strings.trim_space(e.new_name)
+		if base == e.name do base = fmt.tprintf("%s%s", base, tr(.Copy_Suffix))
+		copy_name := strings.clone(unique_name(base, app.presets[e.kind]), context.temp_allocator)
+		// Reads the file as it is now and applies this edit to it, under a new name; the original stays.
+		if result, err := save_preset_edit(e.kind, e.name, copy_name, e.effects[:], e.changed, keep_old = true); result == .Failed {
+			set_status(app, true, tr(.Save_Failed), copy_name, os.error_string(err))
+			return
 		}
+		kind := e.kind
+		if e.listened do undo_listen(app)
+		close_editor(app)
+		app.kind = kind
+		reload_presets(app)
+		if i := index_of(app.presets[kind], copy_name); i >= 0 do app.selected = i
+		set_status(app, false, tr(.Saved_As_Copy), copy_name)
+	case Reload_Editor:
+		if app.screen != .Editor || !app.editor.conflict do return
+		close_editor(app)
+		update(app, Open_Editor{})
+	case Undo_Editor:
+		e := &app.editor
+		if app.screen != .Editor || len(e.history) == 0 do return
+		set_status(app, false, "%s", tr(.Undone))
+		snap := pop(&e.history)
+		for effect in e.effects do delete(effect.key)
+		clear(&e.effects)
+		for effect in snap.effects do append(&e.effects, effect)
+		delete(snap.effects)
+		for k in e.changed do delete(k)
+		delete(e.changed)
+		e.changed = snap.changed
+		delete(e.last_change)
+		e.last_change = ""
+	case Set_Param:
+		if app.screen != .Editor do return
+		set_param(app, a.effect_key, a.param, a.value)
 	case Save_Editor:
 		if app.screen != .Editor do return
-		save_editor(app)
+		save_editor(app, a.listen)
 	case Close_Editor:
 		if app.screen != .Editor do return
 		if !a.discard && editor_dirty(app.editor) {
 			app.editor.confirm_discard = true
 			return
 		}
+		if app.editor.listened do undo_listen(app)
 		close_editor(app)
 	case Cancel_Discard:
 		app.editor.confirm_discard = false
+		app.editor.conflict = false
 	case Open_Autoload:
 		if app.screen != .Main do return
 		app.screen = .Autoload
@@ -320,8 +398,11 @@ update :: proc(app: ^App, action: Action) {
 		free_autoload(app)
 		app.screen = .Main
 	case Set_Rule:
-		if app.screen != .Autoload || a.row < 0 || a.row >= len(app.autoload) do return
-		row := app.autoload[a.row]
+		if app.screen != .Autoload do return
+		found := -1
+		for r, i in app.autoload do if r.device == a.device && r.route == a.route do found = i
+		if found < 0 do return
+		row := app.autoload[found]
 		if a.preset == row.preset do return
 		label := row.route if row.route != "" else row.description
 		if a.preset == "" {
@@ -343,7 +424,7 @@ update :: proc(app: ^App, action: Action) {
 		if app.running || app.starting do return
 		p, err := start_easyeffects()
 		if err != nil {
-			set_status(app, true, tr(.Start_Failed), err)
+			set_status(app, true, tr(.Start_Failed), os.error_string(err))
 			return
 		}
 		app.start_proc, app.starting, app.start_time = p, true, app.now
@@ -354,7 +435,12 @@ update :: proc(app: ^App, action: Action) {
 // Once per frame: takes background results and runs the timers.
 tick :: proc(app: ^App, now: f64) {
 	app.now = now
-	if state, ok := poller_take(app.poller); ok do apply_engine(app, state)
+	if state, ok := poller_take(app.poller); ok {
+		apply_engine(app, state)
+		if app.screen == .Main do sync_presets(app)
+		// Devices come and go (headphones, HDMI); pactl takes ~10 ms, fine every couple of seconds.
+		if app.screen == .Autoload do load_autoload(app)
+	}
 	check_start(app)
 	check_activation(app)
 	if app.status != "" && !app.status_error && app.now - app.status_time > STATUS_SECONDS do app.status = ""
@@ -407,10 +493,26 @@ reload_presets :: proc(app: ^App) {
 
 		list, err := list_presets(kind)
 		app.presets[kind] = list
-		if err != nil do set_status(app, true, tr(.Read_Error), tr(KIND_LOWER_MSG[kind]), err)
+		if err != nil do set_status(app, true, tr(.Read_Error), tr(KIND_LOWER_MSG[kind]), os.error_string(err))
 		app.most_used[kind] = existing_most_used(most_used(kind), list)
 	}
 	app.selected = clamp(app.selected, 0, max(len(app.presets[app.kind]) - 1, 0))
+}
+
+// Re-reads the preset folders with each poll, so presets made, renamed or removed elsewhere (in
+// EasyEffects, a file manager) show up without Refresh. The selection follows its name.
+@(private = "file")
+sync_presets :: proc(app: ^App) {
+	changed := false
+	for kind in Kind {
+		list, err := list_presets(kind, context.temp_allocator)
+		if err == nil && !slice.equal(list, app.presets[kind]) do changed = true
+	}
+	if !changed do return
+	presets := app.presets[app.kind]
+	name := strings.clone(presets[app.selected] if app.selected < len(presets) else "", context.temp_allocator)
+	reload_presets(app)
+	if i := index_of(app.presets[app.kind], name); i >= 0 do app.selected = i
 }
 
 // Takes EasyEffects' state from a poll or a finished load: keeps the engine indicator and active preset current.
@@ -572,14 +674,30 @@ close_editor :: proc(app: ^App) {
 	delete(e.values)
 	for k in e.changed do delete(k)
 	delete(e.changed)
+	delete(e.backup)
+	delete(e.prev_active)
+	for snap in e.history {
+		for effect in snap.effects do delete(effect.key)
+		delete(snap.effects)
+		for k in snap.changed do delete(k)
+		delete(snap.changed)
+	}
+	delete(e.history)
+	delete(e.last_change)
 	app.editor = {}
 	app.screen = .Main
 }
 
 @(private = "file")
-save_editor :: proc(app: ^App) {
+save_editor :: proc(app: ^App, listen := false) {
 	e := &app.editor
+	if listen {
+		listen_editor(app)
+		return
+	}
 	if !editor_dirty(e^) {
+		// Changes heard and then all taken back: the file must match what's shown, which is the original.
+		if e.listened do restore_preset_file(e.kind, e.name, e.backup)
 		close_editor(app)
 		return
 	}
@@ -588,15 +706,16 @@ save_editor :: proc(app: ^App) {
 		set_status(app, true, tr(problem))
 		return
 	}
-	// EasyEffects may have saved the file since it was opened; writing now would undo that.
+	// EasyEffects may have saved the file since it was opened; writing now would undo that. The user
+	// chooses: save this edit as a copy, or reload the file and drop it.
 	if mtime, ok := preset_mtime(e.kind, e.name); !ok || mtime != e.mtime {
-		set_status(app, true, tr(.Changed_On_Disk), e.name)
+		e.conflict = true
 		return
 	}
 	result, err := save_preset_edit(e.kind, e.name, new_name, e.effects[:], e.changed)
 	switch result {
 	case .Failed:
-		set_status(app, true, tr(.Save_Failed), e.name, err)
+		set_status(app, true, tr(.Save_Failed), e.name, os.error_string(err))
 		return
 	case .Old_Kept:
 		set_status(app, true, tr(.Saved_Old_Kept), new_name, e.name)
@@ -609,10 +728,52 @@ save_editor :: proc(app: ^App) {
 	reload_presets(app)
 	if i := index_of(app.presets[kind], new_name); i >= 0 do app.selected = i
 	// Load it again so the change is heard (and EasyEffects follows a rename).
-	if was_active && app.job == nil {
+	if was_active && app.running && app.job == nil {
 		app.job = job_start({kind = .Load, name = new_name})
 		poller_bump(app.poller)
 	}
+}
+
+// "Apply and listen": writes the working copy under the file's current name (a rename waits for
+// Save) and loads it, keeping the editor open. The editor's baseline stays as opened, so the changes
+// still count as unsaved and Cancel can undo them (undo_listen).
+@(private = "file")
+listen_editor :: proc(app: ^App) {
+	e := &app.editor
+	if !app.running || app.job != nil do return
+	if mtime, ok := preset_mtime(e.kind, e.name); !ok || mtime != e.mtime {
+		e.conflict = true
+		return
+	}
+	if result, err := save_preset_edit(e.kind, e.name, e.name, e.effects[:], e.changed); result == .Failed {
+		set_status(app, true, tr(.Save_Failed), e.name, os.error_string(err))
+		return
+	}
+	e.mtime, _ = preset_mtime(e.kind, e.name)
+	if !e.listened {
+		e.listened = true
+		e.prev_active = strings.clone(app.active[e.kind])
+	}
+	app.job = job_start({kind = .Load, name = e.name})
+	poller_bump(app.poller)
+	set_status(app, false, tr(.Listening), e.name)
+}
+
+// Cancel after "Apply and listen": the file goes back to how it was opened and EasyEffects loads
+// again what it had before.
+@(private = "file")
+undo_listen :: proc(app: ^App) {
+	e := &app.editor
+	if err := restore_preset_file(e.kind, e.name, e.backup); err != nil {
+		set_status(app, true, tr(.Restore_Failed), e.name, os.error_string(err))
+		return
+	}
+	back := e.prev_active if e.prev_active != "" else e.name
+	if app.running && app.job == nil {
+		app.job = job_start({kind = .Load, name = strings.clone(back, context.temp_allocator)})
+		poller_bump(app.poller)
+	}
+	set_status(app, false, tr(.Listen_Undone), e.name)
 }
 
 // Why a new preset can't be called `name`, or nil. Compared ignoring case, so "bass" and "Bass" can't
@@ -648,4 +809,62 @@ existing_most_used :: proc(used, presets: []string) -> []string {
 index_of :: proc(list: []string, s: string) -> int {
 	for item, i in list do if item == s do return i
 	return -1
+}
+
+// Sets one setting in the editor's working copy, clamped to its range; a value back at the file's
+// is no longer a change.
+@(private = "file")
+set_param :: proc(app: ^App, effect_key, param: string, value_in: f64) {
+	id, _, _ := strings.partition(effect_key, "#")
+	info, known := param_info(id, param)
+	if !known do return
+	value := clamp(value_in, info.min, info.max)
+	if info.type != .Float do value = math.round(value)
+	key := fmt.tprintf("%s/%s", effect_key, param)
+	original, in_file := app.editor.values[key]
+	if !in_file do original = info.default
+	if value == original {
+		// Back to what the file has: no longer a change.
+		if old, _, found := delete_key_entry(&app.editor.changed, key); found do delete(old)
+	} else if key in app.editor.changed {
+		app.editor.changed[key] = value
+	} else {
+		app.editor.changed[strings.clone(key)] = value
+	}
+}
+
+// Before a change in the editor, keeps a copy of the effects and settings for Undo. A run of changes to
+// one setting (a slider drag, arrow presses) is one step.
+@(private = "file")
+remember_change :: proc(app: ^App, action: Action) {
+	sig: string
+	#partial switch a in action {
+	case Toggle_Effect, Move_Effect, Add_Effect, Remove_Effect, Reset_Effect:
+		sig = "" // always a step of its own
+	case Set_Param:
+		sig = fmt.tprintf("%s/%s", a.effect_key, a.param)
+	case:
+		return
+	}
+	e := &app.editor
+	if sig != "" && sig == e.last_change do return
+	delete(e.last_change)
+	e.last_change = strings.clone(sig)
+	snap := Editor_Snapshot{effects = make([]Effect, len(e.effects))}
+	for effect, i in e.effects {
+		key := strings.clone(effect.key)
+		id, _, _ := strings.partition(key, "#")
+		snap.effects[i] = {key, id, effect.enabled}
+	}
+	for k, v in e.changed do snap.changed[strings.clone(k)] = v
+	append(&e.history, snap)
+}
+
+// Quitting with "Apply and listen" changes still unsaved: put the file back and reload what was
+// playing before, now (the app is about to exit, so not on a background job).
+abandon_editor :: proc(app: ^App) {
+	e := &app.editor
+	if app.screen != .Editor || !e.listened do return
+	if restore_preset_file(e.kind, e.name, e.backup) != nil do return
+	if app.running do load_preset(e.prev_active if e.prev_active != "" else e.name)
 }

@@ -2,11 +2,12 @@
 """Generates effect_params.odin: the settings each EasyEffects effect reads from a preset, with the
 range and default EasyEffects itself uses.
 
-Usage: tools/gen_effect_params.py <easyeffects-source-dir> > effect_params.odin
+Usage: tools/gen_effect_params.py <easyeffects-source-dir> <id,id,...> > effect_params.odin
 
 The source dir is a checkout (or download) of EasyEffects at the version the app targets; the script
-reads src/<id>_preset.cpp (which JSON key maps to which setting) and
-src/contents/kcfg/easyeffects_db_<id>.kcfg (type, min, max, default). Only plain top-level settings
+reads src/<id>_preset.cpp (which JSON key maps to which setting),
+src/contents/kcfg/easyeffects_db_<id>.kcfg (type, min, max, default) and src/contents/ui/<Effect>.qml
+(the unit EasyEffects shows next to each value). Only plain top-level settings
 are taken: numbers with a range and booleans. Enum-like settings and sub-sections (sidechain,
 equalizer bands...) are left out; the editor keeps them untouched.
 """
@@ -24,6 +25,32 @@ def find(root, *names):
                 return os.path.join(dirpath, n)
     return None
 
+# EasyEffects' Units.* names -> the text shown after a value. Units the fonts can draw (Latin-1).
+UNITS = {"dB": "dB", "dBFS": "dBFS", "dBoct": "dB/oct", "hz": "Hz", "kHz": "kHz", "ms": "ms", "s": "s",
+         "us": "\u00b5s", "percent": "%", "st": "st", "degrees": "\u00b0", "degC": "\u00b0C", "lufs": "LUFS",
+         "lu": "LU", "bits": "bits", "cm": "cm", "m": "m"}
+
+def qml_units(src, eid):
+    """Setting name (kcfg) -> unit text, from the effect's QML page."""
+    want = eid.replace("_", "").lower()
+    path = None
+    for dirpath, _, files in os.walk(src):
+        for f in files:
+            if f.endswith(".qml") and f[:-4].lower() == want:
+                path = os.path.join(dirpath, f)
+    # Every effect page has EeInputOutputGain, in dB.
+    units = {"inputGain": "dB", "outputGain": "dB"}
+    if not path:
+        return units
+    body = open(path).read()
+    blocks = re.split(r"\bEe[A-Z]\w*\s*\{", body)
+    for b in blocks:
+        prop = re.search(r'getMinValue\("(\w+)"\)', b) or re.search(r"value:\s*\w+\.pluginDB\.(\w+)", b)
+        unit = re.search(r"\bunit:\s*Units\.(\w+)", b)
+        if prop and unit and unit.group(1) in UNITS:
+            units.setdefault(prop.group(1), UNITS[unit.group(1)])
+    return units
+
 def main():
     src = sys.argv[1]
     ids = sys.argv[2].split(",")
@@ -31,6 +58,7 @@ def main():
            "",
            "package main", ""]
     rows = []
+    hidden = []  # effects with settings the editor can't show (modes, bands, files): the dialog says so
     for eid in ids:
         cpp = find(src, f"{eid}_preset.cpp")
         kcfg = find(src, f"easyeffects_db_{eid}.kcfg")
@@ -39,6 +67,9 @@ def main():
             continue
         body = open(cpp).read()
         load = body[body.find("::load("):]
+        units = qml_units(src, eid)
+        if re.search(r"UPDATE_ENUM_LIKE_PROPERTY|load_\w+\(|json\.at\(section\)\.at\(instance_name\)\.at\(\"", load.split("\n}")[0]):
+            hidden.append(eid)
         entries = {}
         for e in ET.parse(kcfg).getroot().iter(NS + "entry"):
             get = lambda tag: (e.find(NS + tag).text if e.find(NS + tag) is not None else None)
@@ -49,18 +80,24 @@ def main():
             name = prop[0].lower() + prop[1:]
             if name not in entries:
                 print(f"skip {eid}.{key}: no kcfg entry {name}", file=sys.stderr)
+                if eid not in hidden:
+                    hidden.append(eid)
                 continue
             typ, lo, hi, default = entries[name]
             if typ == "Bool":
-                rows.append(f'\t{{"{eid}", "{key}", .Bool, 0, 1, {1 if default == "true" else 0}}},')
+                rows.append(f'\t{{"{eid}", "{key}", .Bool, 0, 1, {1 if default == "true" else 0}, ""}},')
             elif typ in ("Double", "Int") and lo is not None and hi is not None and default is not None:
                 kind = ".Float" if typ == "Double" else ".Int"
-                rows.append(f'\t{{"{eid}", "{key}", {kind}, {lo}, {hi}, {default}}},')
+                rows.append(f'\t{{"{eid}", "{key}", {kind}, {lo}, {hi}, {default}, "{units.get(name, "")}"}},')
             else:
                 print(f"skip {eid}.{key}: {typ} without a range", file=sys.stderr)
+                if eid not in hidden:
+                    hidden.append(eid)
     out.append("EFFECT_PARAMS := [?]Effect_Param {")
     out += rows
     out.append("}")
+    out += ["", "// Effects that also have settings EFFECT_PARAMS doesn't hold; the editor keeps them as they are.",
+            "EFFECTS_WITH_HIDDEN := [?]string {" + ", ".join(f'"{e}"' for e in sorted(hidden)) + "}"]
     print("\n".join(out))
 
 main()

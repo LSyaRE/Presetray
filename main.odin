@@ -3,15 +3,23 @@ package main
 // Layers, each in its own file; data flows one way through the frame:
 //   tick (background results, timers) -> input -> view -> update
 // app.odin: App and update, the only code that changes App or asks EasyEffects for something.
-// view.odin: draws App and turns clicks and keys into Actions. ui.odin: colours, fonts, widgets.
-// easyeffects.odin: EasyEffects commands and preset files. worker.odin: background threads.
+// view*.odin: draw App and turn clicks and keys into Actions. ui.odin: colours, fonts, widgets.
+// easyeffects.odin: EasyEffects commands and files. audio_devices.odin: the sound server's devices.
+// worker.odin: background threads. tray.odin + dbus.odin: the system tray icon and menu.
 // i18n.odin: strings and the language setting.
 
+import "core:slice"
+import "core:os"
 import rl "vendor:raylib"
 
 main :: proc() {
-	rl.SetConfigFlags({.WINDOW_RESIZABLE, .MSAA_4X_HINT, .VSYNC_HINT})
-	rl.InitWindow(760, 560, "effects_arch")
+	tray := tray_start() // nil without a tray host: closing the window then quits
+	// --tray (used by the login entry): start hidden in the tray, if there is one.
+	hidden := tray != nil && slice.contains(os.args[1:], "--tray")
+	flags: rl.ConfigFlags = {.WINDOW_RESIZABLE, .MSAA_4X_HINT, .VSYNC_HINT}
+	if hidden do flags += {.WINDOW_HIDDEN}
+	rl.SetConfigFlags(flags)
+	rl.InitWindow(760, 480, "effects_arch") // the main screen's content with room for the open list
 	defer rl.CloseWindow()
 	rl.SetWindowMinSize(560, 400)
 	rl.SetTargetFPS(60)
@@ -22,18 +30,87 @@ main :: proc() {
 	app_init(&app, poller_start())
 	fonts := load_fonts(app.presets)
 	ui: Ui
+	autostart := autostart_enabled()
+	if tray == nil do set_status(&app, false, tr(.No_Tray))
 
-	for !rl.WindowShouldClose() {
+	// Quit was asked with unsaved edits: the discard dialog is up, and the app ends once the editor closes.
+	quit_pending := false
+
+	main_loop: for {
 		defer free_all(context.temp_allocator)
+		if quit_pending {
+			if app.screen != .Editor do break // discarded (or saved)
+			if !app.editor.confirm_discard do quit_pending = false // "Keep editing"
+		}
+		// With a tray icon, closing the window hides it; Quit in the tray's menu ends the app.
+		if rl.WindowShouldClose() {
+			glfwSetWindowShouldClose(rl.GetWindowHandle(), 0) // raylib never clears it
+			if tray == nil {
+				if !ask_before_quit(&app) do break
+				quit_pending = true
+				continue
+			}
+			rl.SetWindowState({.WINDOW_HIDDEN})
+			hidden = true
+		}
 		tick(&app, rl.GetTime())
 
 		actions := make(Actions, context.temp_allocator)
-		read_keys(app, &ui, &actions)
-		rl.BeginDrawing()
-		rl.ClearBackground(BG)
-		draw(app, &ui, fonts, &actions)
-		rl.EndDrawing()
+		if tray != nil {
+			tray_sync(tray, app, autostart)
+			for cmd in tray_take(tray) {
+				switch cmd.kind {
+				case .Show_Window:
+					rl.ClearWindowState({.WINDOW_HIDDEN})
+					rl.SetWindowFocused()
+					hidden = false
+				case .Quit:
+					if !ask_before_quit(&app) do break main_loop
+					rl.ClearWindowState({.WINDOW_HIDDEN})
+					rl.SetWindowFocused()
+					hidden, quit_pending = false, true
+				case .Activate_Preset:
+					append(&actions, Activate_Named{cmd.preset_kind, cmd.name})
+				case .Set_Effects:
+					append(&actions, Set_Effects{cmd.on})
+				case .Start:
+					append(&actions, Start{})
+				case .Set_Autostart:
+					if set_autostart(cmd.on) do autostart = cmd.on
+					else do set_status(&app, true, tr(.Autostart_Failed))
+				}
+			}
+		}
+
+		if hidden {
+			// Nothing to draw; keep the loop (background results, tray clicks) at a low rate.
+			rl.PollInputEvents()
+			rl.WaitTime(0.05)
+		} else {
+			read_keys(app, &ui, &actions)
+			rl.BeginDrawing()
+			rl.ClearBackground(BG)
+			draw(app, &ui, fonts, &actions)
+			rl.EndDrawing()
+		}
 
 		for action in actions do update(&app, action)
 	}
+	abandon_editor(&app) // quitting mid-edit after "Apply and listen": the file goes back as it was
+}
+
+// Before quitting: unsaved edits in the editor open the "Discard changes?" dialog instead, and the
+// caller waits for the answer. Returns whether it did.
+ask_before_quit :: proc(app: ^App) -> bool {
+	if app.screen != .Editor || !editor_dirty(app.editor) do return false
+	update(app, Close_Editor{}) // dirty, so this opens the dialog
+	return true
+}
+
+// GLFW ships inside raylib's library; raylib has no call to undo a close request.
+foreign import raylib_glfw {"vendor:raylib/linux/libraylib.a", "system:dl", "system:pthread", "system:m"}
+
+@(default_calling_convention = "c")
+foreign raylib_glfw {
+	glfwSetWindowShouldClose :: proc(window: rawptr, value: i32) ---
 }

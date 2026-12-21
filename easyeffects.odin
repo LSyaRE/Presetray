@@ -37,7 +37,11 @@ list_presets :: proc(kind: Kind, allocator := context.allocator) -> (names: []st
 		if info.type != .Regular do continue
 		if name, ok := preset_name(info.name); ok do append(&list, strings.clone(name, allocator))
 	}
-	slice.sort(list[:])
+	// Case-insensitive, as file managers sort: "calbo" between "Bass" and "Classical", not after "Voz".
+	slice.sort_by(list[:], proc(a, b: string) -> bool {
+		la, lb := strings.to_lower(a, context.temp_allocator), strings.to_lower(b, context.temp_allocator)
+		return la < lb || (la == lb && a < b)
+	})
 	return list[:], nil
 }
 
@@ -110,6 +114,20 @@ write_new_file :: proc(dir, name: string, data: []byte, replace := false) -> os.
 		return err
 	}
 	return nil
+}
+
+// A preset file's bytes, as they are on disk (kept by the editor to undo "Apply and listen").
+read_preset_file :: proc(kind: Kind, name: string, allocator := context.allocator) -> ([]byte, bool) {
+	dir, err := preset_dir(kind)
+	if err != nil do return nil, false
+	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), allocator)
+	return data, read_err == nil
+}
+
+// Puts a preset file back to `data`, in one rename like any save.
+restore_preset_file :: proc(kind: Kind, name: string, data: []byte) -> os.Error {
+	dir := preset_dir(kind) or_return
+	return write_new_file(dir, name, data, replace = true)
 }
 
 // An empty preset: no effects. EasyEffects fills in its defaults when effects are added.
@@ -236,6 +254,7 @@ Effect_Param :: struct {
 	key:               string, // JSON key: "amount"
 	type:              Param_Type,
 	min, max, default: f64,
+	unit:              string, // as EasyEffects shows it after the value: "dB", "Hz", "ms"; "" for none
 }
 
 // The settings of one effect id, in EasyEffects' order (rows are grouped by effect).
@@ -330,7 +349,8 @@ Save_Result :: enum {
 
 // Saves an edited preset, renamed if new_name differs. A rename writes the new file first and only
 // then moves the old one to the trash, so a failure never loses the preset.
-save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect, params: map[string]f64 = nil) -> (Save_Result, os.Error) {
+// With keep_old, a new name is a copy: the old file isn't trashed.
+save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect, params: map[string]f64 = nil, keep_old := false) -> (Save_Result, os.Error) {
 	dir, err := preset_dir(kind)
 	if err != nil do return .Failed, err
 	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
@@ -342,6 +362,7 @@ save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect, 
 		return .Saved, nil
 	}
 	if write_err := write_new_file(dir, new_name, out); write_err != nil do return .Failed, write_err
+	if keep_old do return .Saved, nil
 	if !trash_preset(kind, name) do return .Old_Kept, nil
 	return .Saved, nil
 }

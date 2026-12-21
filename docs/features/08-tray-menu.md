@@ -54,3 +54,40 @@ Output presets (✓ on the active, up to ~8 then "More presets…" opens the win
 
 On KDE Plasma, the icon appears, the menu lists the presets with the active one checked, a click
 activates a preset, and the window opens and hides from the menu.
+
+## Status
+
+Built on 2026-12-21 with option 1, no new runtime dependency:
+
+- `dbus.odin`: bindings to the libdbus-1 calls used, plus small writers (`dbus_put_*`, `dbus_open`,
+  `dbus_put_entry`) so messages read top-down.
+- `tray.odin`: `tray_menu` builds the menu from `App` (pure, tested); `tray_start` connects to the
+  session bus, returns nil when `org.kde.StatusNotifierWatcher` has no owner, takes the name
+  `org.kde.StatusNotifierItem-<pid>-1`, exports `/StatusNotifierItem` (icon `audio-card`, tooltip,
+  `ItemIsMenu` false so left click calls `Activate`) and `/MenuBar` (`GetLayout`,
+  `GetGroupProperties`, `Event`, `EventGroup`, `AboutToShow`, properties), then runs its own thread
+  that registers with the watcher and dispatches. `tray_sync` sends a new menu only when it changed
+  and the thread emits `LayoutUpdated`; `tray_take` hands clicks to the main loop.
+- `main.odin`: tray commands become actions (`Activate_Named`, new in `app.odin`; `Set_Effects`;
+  `Start`) or window changes (show, quit). Closing the window hides it while the tray is up; while
+  hidden the loop doesn't draw and polls at 20 Hz.
+
+Also built, from the plan's edge cases:
+- Its own icon, `tray_icon` (four equalizer bars in the accent colour, sent as `IconPixmap` at 22 and
+  44 px), so it isn't confused with EasyEffects' own tray icon, which also lists presets.
+- "Start at login" (a checkbox in the tray menu): writes `~/.config/autostart/effects_arch.desktop`,
+  which runs this binary with `--tray`; unchecking moves the file to the trash. `--tray` starts with
+  the window hidden when there is a tray host.
+- Re-registers with the watcher when the panel restarts (a `NameOwnerChanged` filter).
+- Without a tray host the footer says so once at start: "No system tray found: closing the window
+  quits the app."
+- Every menu item always carries `enabled` and `visible`, even at their defaults: KDE's importer only
+  updates the properties a new layout sends, so presets disabled while one loaded stayed disabled
+  after the first click (found by watching the panel's D-Bus calls).
+- Closing the window resets GLFW's close flag (raylib has no call for it), otherwise the window would
+  hide again right after "Open effects_arch".
+
+Checked on KDE Plasma through D-Bus: the watcher lists the item, `GetLayout` returns the menu with the
+active preset checked, the input submenu and the effects checkbox, and an `Event` "clicked" on a preset
+activated it in EasyEffects and moved the check (the original preset was restored). Waiting on a manual
+check in the panel, including hiding and showing the window.

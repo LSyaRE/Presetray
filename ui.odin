@@ -11,12 +11,12 @@ import rl "vendor:raylib"
 BG            :: rl.Color{22, 24, 29, 255}
 FIELD         :: rl.Color{31, 34, 41, 255} // controls and the open dropdown, a step above BG
 ROW_HOVER     :: rl.Color{39, 43, 52, 255}
-ROW_SELECTED  :: rl.Color{46, 51, 62, 255} // neutral: green is only for "loaded in EasyEffects"
+ROW_SELECTED  :: rl.Color{46, 51, 62, 255} // neutral: selection and focus are never green
 LINE          :: rl.Color{96, 103, 118, 255} // control borders, 3.1:1 on BG
 DIVIDER       :: rl.Color{48, 53, 64, 255} // decorative rule, no contrast need
 TEXT          :: rl.Color{230, 232, 238, 255}
 MUTED         :: rl.Color{154, 161, 173, 255}
-ACCENT        :: rl.Color{92, 200, 168, 255}
+ACCENT        :: rl.Color{92, 200, 168, 255} // what is live: loaded in EasyEffects, switched on; and the primary action
 ERROR         :: rl.Color{240, 122, 106, 255}
 
 Fonts :: struct {
@@ -89,9 +89,12 @@ load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 // Set while a dialog is open, so nothing behind it reacts to the mouse.
 input_blocked: bool
 
+// Set while the help is open over a screen, which sets input_blocked for its own dialogs.
+help_blocking: bool
+
 // The mouse position widgets react to: far off screen while input is blocked.
 mouse :: proc() -> rl.Vector2 {
-	return input_blocked ? {-1e6, -1e6} : rl.GetMousePosition()
+	return input_blocked || help_blocking ? {-1e6, -1e6} : rl.GetMousePosition()
 }
 
 // Draws s word-wrapped to `width`; returns the height used. With draw = false it only measures.
@@ -181,11 +184,11 @@ field_input :: proc(f: ^Text_Field) {
 	if rl.IsKeyPressed(.END) do f.caret = f.len
 }
 
-// Draws the field as focused (it's the only one on screen), scrolled so the caret stays visible.
+// Draws the field, scrolled so the caret stays visible; the caret and accent border only while focused.
 // shortcut: no mouse caret placement or selection; add them when a screen has several fields (06).
-text_field :: proc(font: rl.Font, r: rl.Rectangle, f: ^Text_Field, placeholder: string) {
+text_field :: proc(font: rl.Font, r: rl.Rectangle, f: ^Text_Field, placeholder: string, focused := true) {
 	rl.DrawRectangleRounded(r, 8 / r.height, 6, BG)
-	rl.DrawRectangleRoundedLinesEx(r, 8 / r.height, 6, 1, ACCENT)
+	rl.DrawRectangleRoundedLinesEx(r, 8 / r.height, 6, 1, focused ? TEXT : LINE)
 	s := field_text(f)
 	y := r.y + (r.height - f32(font.baseSize)) / 2
 	inner := r.width - 24
@@ -194,7 +197,7 @@ text_field :: proc(font: rl.Font, r: rl.Rectangle, f: ^Text_Field, placeholder: 
 	rl.BeginScissorMode(i32(r.x + 10), i32(r.y), i32(inner + 4), i32(r.height))
 	if f.len == 0 do text(font, placeholder, {r.x + 12, y}, MUTED)
 	else do text(font, s, {r.x + 12 - offset, y}, TEXT)
-	if int(rl.GetTime() * 2) % 2 == 0 do rl.DrawRectangleRec({r.x + 12 + caret_x - offset, y, 2, f32(font.baseSize)}, TEXT)
+	if focused && int(rl.GetTime() * 2) % 2 == 0 do rl.DrawRectangleRec({r.x + 12 + caret_x - offset, y, 2, f32(font.baseSize)}, TEXT)
 	rl.EndScissorMode()
 }
 
@@ -251,6 +254,8 @@ chip_button :: proc(font: rl.Font, label: string, pos: rl.Vector2, current := fa
 	else if hover do border = MUTED
 	rl.DrawRectangleRoundedLinesEx(r, 8 / CHIP_H, 6, 1, border)
 	text(font, label, {pos.x + 10, pos.y + (CHIP_H - f32(font.baseSize)) / 2}, enabled ? TEXT : MUTED)
+	// Not by colour alone: the one in use also gets a dot.
+	if current do rl.DrawCircleV({pos.x + w - 5, pos.y + 5}, 2.5, ACCENT)
 	return w, hover && rl.IsMouseButtonReleased(.LEFT)
 }
 
@@ -276,10 +281,13 @@ toggle :: proc(font: rl.Font, r: rl.Rectangle, label: string, on: bool, enabled 
 }
 
 // Immediate-mode button: returns true on the frame the click is released over it.
-button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false, danger := false) -> bool {
+// `selected` is the on segment of a switch (Output/Input): neutral, since green means "loaded".
+// `shortcut` puts the label on the left and the key on the right; `quiet` greys the label ("No rule").
+button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false, enabled := true, primary := false, danger := false, shortcut := "", quiet := false, focused := false) -> bool {
+	if focused do focus_ring(r)
 	hover := enabled && rl.CheckCollisionPointRec(mouse(), r)
 	pressed := hover && rl.IsMouseButtonDown(.LEFT)
-	label_color := enabled ? TEXT : MUTED
+	label_color := enabled && !quiet ? TEXT : MUTED
 	roundness := 8 / min(r.width, r.height) // 4px corners at any size
 
 	if primary && enabled {
@@ -297,12 +305,29 @@ button :: proc(font: rl.Font, r: rl.Rectangle, label: string, selected := false,
 	} else {
 		bg := FIELD
 		if hover do bg = ROW_HOVER
-		if selected || pressed do bg = rl.Color{36, 70, 62, 255}
+		if pressed do bg = ROW_SELECTED
+		if selected do bg = rl.Color{60, 66, 80, 255} // filled, so it isn't mistaken for the white focus ring
 		rl.DrawRectangleRounded(r, roundness, 6, bg)
-		rl.DrawRectangleRoundedLinesEx(r, roundness, 6, 1, hover || selected ? ACCENT : LINE)
+		border := LINE
+		if hover do border = MUTED
+		rl.DrawRectangleRoundedLinesEx(r, roundness, 6, 1, border)
 	}
 
+	// The on segment also gets a bar under its label: not told apart by a shade alone.
+	if selected do rl.DrawRectangleRec({r.x + 16, r.y + r.height - 5, r.width - 32, 2}, TEXT)
 	size := rl.MeasureTextEx(font, cstr(label), f32(font.baseSize), 0)
-	text(font, label, {r.x + (r.width - size.x) / 2, r.y + (r.height - size.y) / 2}, label_color)
+	if shortcut != "" {
+		key_w := measure(font, shortcut)
+		text(font, label, {r.x + 12, r.y + (r.height - size.y) / 2}, label_color)
+		text(font, shortcut, {r.x + r.width - 12 - key_w, r.y + (r.height - size.y) / 2}, enabled ? MUTED : LINE)
+	} else {
+		text(font, label, {r.x + (r.width - size.x) / 2, r.y + (r.height - size.y) / 2}, label_color)
+	}
 	return hover && rl.IsMouseButtonReleased(.LEFT)
+}
+
+// The keyboard's focus on a control: a bright ring just outside it (white, not green: green is "live").
+focus_ring :: proc(r: rl.Rectangle) {
+	ring := rl.Rectangle{r.x - 3, r.y - 3, r.width + 6, r.height + 6}
+	rl.DrawRectangleRoundedLinesEx(ring, 10 / min(ring.width, ring.height), 6, 2, TEXT)
 }

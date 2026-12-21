@@ -65,3 +65,69 @@ Status for the minor items: built, unit-tested and checked in rendered screensho
 
 - Should choosing a preset in the list activate it right away, keeping the button for the keyboard?
 - Would a tray icon serve "faster than opening EasyEffects" better than a window?
+
+# All screens: design issues
+
+From the design critique of every screen (2026-12-21, score 26/40, "Acceptable"). Main screen, editor, effect settings, autoload, dialogs.
+
+## 1. [P1] Effect settings are edited blind
+
+- [x] Values had no units. Units now come from EasyEffects' own QML pages (`tools/gen_effect_params.py` reads them; `Effect_Param.unit`).
+- [x] No keyboard and no exact values. Up/Down pick a setting, Left/Right nudge it by ~1/100 of its range (Shift: 10 times), Enter or a click on the value types an exact number (decimal comma accepted).
+- [x] Hearing a change took Done, Save, Edit, Settings. "Apply and listen" saves and loads the preset in EasyEffects and keeps the editor and the dialog open.
+
+## 2. [P1] The main screen said "Active" three times and wasted space
+
+- [x] The closed select no longer has an "Active" tag (the button says it), and the "Active preset" line only shows when it adds something: a different preset is loaded, effects are off, or EasyEffects is down.
+- [x] Language moved to the footer; Refresh is gone (the preset folders are re-read with each poll, F5 still works); Autoload moved up next to Output/Input.
+- [x] The effects are drawn as a chain, chips joined by arrows in processing order, wrapping up to three lines.
+- [x] Default window height 560 -> 480.
+
+## 3. [P2] Green meant two things again
+
+- [x] `button(selected = true)` (Output/Input) and pressed buttons are neutral now; hover borders are grey. Green is only "loaded" (and the primary action).
+
+## 4. [P2] Two save models without saying so
+
+- [x] Autoload's green "Done" is a plain "Back": each pick is written at once and the footer confirms it.
+- [x] Enter no longer saves the whole preset from the name field; Ctrl+S does.
+
+## 5. [P2] Autoload rows were hard to tell apart
+
+- [x] The port ("Headphones") is the title and the device the subtitle; the picker's title names both.
+- [x] Rules are set by device and port, not row index, so devices re-read with each poll can't shift a pick to the wrong row.
+
+## Also done
+
+- [x] Keyboard everywhere: Ctrl+E/N/D and Del on the main screen (shown on the buttons); in the editor Tab switches between the name and the effect list, Up/Down, Alt+Up/Down move, Space on/off, Del remove, Enter settings; in Autoload Up/Down and Enter; list pickers have Up/Down, type-ahead and Enter.
+- [x] Presets sort ignoring case.
+- [x] Disabled move arrows are visible; "Settings..." is hidden for effects with nothing to adjust; "No rule" is set apart by a rule in the picker.
+
+## Later rounds (independent reviews: 28, 28, 29 out of 40)
+
+- [x] A typed value, the slider and the saved file agree: a typed 6.5 shows as 6.5. A value out of range is set to the limit and the note says so; text that isn't a number says so too.
+- [x] The value typed in a settings box is kept when a button or another row is clicked.
+- [x] Quitting after "Apply and listen" puts the file back as it was. Quitting with unsaved edits, from the window or the tray, opens "Discard changes?" first.
+- [x] Save after "Apply and listen", with every value put back, restores the file instead of leaving the listened values on disk.
+- [x] A file changed on disk no longer forces the edit to be thrown away: the dialog offers "Save as a copy" (focused) or "Reload".
+- [x] Delete, Discard and the conflict dialog can be answered from the keyboard (Tab/arrows, Enter), with a visible focus ring.
+- [x] Undo in the editor (Ctrl+Z); a slider drag is one step. Ctrl+Enter applies and listens. Ctrl+R puts the whole effect back to its defaults.
+- [x] One meaning for Tab on every screen: it moves the focus, shown by a white ring (main screen) or a white bar (rows). Output/Input is Ctrl+Tab or Left/Right.
+- [x] Picking a preset in the list only selects it (so Edit, Duplicate and Delete don't play it first); Activate or Enter loads it. Most used chips and the tray stay one click. Alt+1 to Alt+5 activate the chips.
+- [x] Tab also walks the editor (name, effects, Add effect, Cancel, Save) and the settings dialog (settings, Defaults, Done, Apply and listen).
+- [x] Removing an effect, resetting it or undoing says so in the footer, with Ctrl+Z as the way back.
+- [x] Effects whose bands, modes or files the dialog can't show say they are kept as they are (the generator lists them).
+- [x] The conflict dialog's discard choice says so ("Reload, drop mine"), and Esc goes back to editing.
+- [x] Insert (or Ctrl+N) opens "Add effect" in the editor.
+- [x] F1 opens help over any screen, starting with the part about that screen.
+- [x] Results in the footer are bright with a green or red dot, not muted like a hint. When the key hint doesn't fit, the footer points to F1 instead of cutting it mid-word.
+- [x] Most used shows "+N" for chips that don't fit. The on half of Output/Input is underlined, not only lighter. "No rule" in Autoload reads as a value, not a disabled button.
+- [x] Settings show units and a default tick under each slider; each effect has a one-line description.
+
+## Still open
+
+- Per-setting descriptions (only effects have one).
+- Search in "Add effect".
+- The visual identity is a generic dark tool: nothing in it says sound.
+
+Status: built, unit-tested and checked in rendered screenshots (760x480 and 560x400, English and Spanish). Not yet clicked through in the running app.

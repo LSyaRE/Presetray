@@ -1,6 +1,7 @@
 package main
 
 import "core:encoding/json"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -132,7 +133,9 @@ test_effect_label :: proc(t: ^testing.T) {
 	testing.expect_value(t, effect_label("new_effect"), "new effect") // unknown: shown as written
 	set_language(.Spanish)
 	testing.expect_value(t, effect_label("equalizer"), "Ecualizador")
+	for id in EFFECT_IDS do testing.expectf(t, effect_description(id) != "", "no Spanish description for %s", id)
 	set_language(.English)
+	for id in EFFECT_IDS do testing.expectf(t, effect_description(id) != "", "no description for %s", id)
 }
 
 @(test)
@@ -342,7 +345,7 @@ test_add_remove_effects :: proc(t: ^testing.T) {
 test_effect_params_table :: proc(t: ^testing.T) {
 	amount, ok := param_info("bass_enhancer", "amount")
 	testing.expect(t, ok)
-	testing.expect_value(t, amount, Effect_Param{"bass_enhancer", "amount", .Float, -100, 36, 0}) // EasyEffects' kcfg
+	testing.expect_value(t, amount, Effect_Param{"bass_enhancer", "amount", .Float, -100, 36, 0, "dB"}) // EasyEffects' kcfg
 	testing.expect(t, len(effect_params("limiter")) > 0)
 	testing.expect_value(t, len(effect_params("no_such_effect")), 0)
 	set_language(.English)
@@ -387,6 +390,25 @@ test_param_values_and_saving :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_param_input_and_key_step :: proc(t: ^testing.T) {
+	for c in ([]struct{s: string, v: f64, ok: bool}{{"6.5", 6.5, true}, {" 6,5 dB", 6.5, true}, {"-12", -12, true}, {"+3", 3, true}, {"abc", 0, false}, {"", 0, false}}) {
+		v, ok := parse_param_input(c.s)
+		testing.expectf(t, ok == c.ok && (!ok || v == c.v), "%q -> %v %v", c.s, v, ok)
+	}
+	amount, _ := param_info("bass_enhancer", "amount") // -100..36 dB
+	testing.expect_value(t, key_step(amount), 1)
+	harmonics, _ := param_info("bass_enhancer", "harmonics") // 0.1..10
+	testing.expect_value(t, key_step(harmonics), 0.1)
+	laxity, _ := param_info("deesser", "laxity") // Int 1..100
+	testing.expect_value(t, key_step(laxity), 1)
+	// What is shown is what is saved: a typed 6.5 on a whole-dB grid shows as 6.5, not 6.
+	testing.expect_value(t, format_param(amount, 6.5), "6.5")
+	testing.expect_value(t, format_param(amount, 6), "6")
+	testing.expect_value(t, format_param(harmonics, 8.5), "8.50")
+	testing.expect_value(t, format_param(laxity, 15), "15")
+}
+
+@(test)
 test_set_param :: proc(t: ^testing.T) {
 	app: App
 	defer { clear_effects(&app); for &m in app.effects do delete(m) }
@@ -409,6 +431,21 @@ test_set_param :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(app.editor.changed), 0)
 	harmonics, _ := param_info("bass_enhancer", "harmonics")
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", harmonics), 8.5) // not in the file: default
+
+	// Undo: a drag on one setting is one step; a removal is another; Reset_Effect is one step too.
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 10})
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 12})
+	update(&app, Remove_Effect{0})
+	testing.expect_value(t, len(app.editor.effects), 0)
+	update(&app, Undo_Editor{})
+	testing.expect_value(t, len(app.editor.effects), 1)
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 12.0)
+	update(&app, Undo_Editor{})
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 6.0)
+	update(&app, Reset_Effect{"bass_enhancer#0"})
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 0.0) // EasyEffects' default
+	update(&app, Undo_Editor{})
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 6.0)
 	update(&app, Close_Editor{discard = true})
 }
 
@@ -433,4 +470,55 @@ test_autoload :: proc(t: ^testing.T) {
 	testing.expect(t, rows[3].preset == "Rock" && !rows[3].connected)
 
 	testing.expect_value(t, autoload_file_name("alsa_output.hdmi", "HDMI / DisplayPort"), "alsa_output.hdmi:HDMI _ DisplayPort") // as EasyEffects names it
+}
+
+@(test)
+test_tray_menu :: proc(t: ^testing.T) {
+	set_language(.English)
+	app: App
+	out := []string{"Bass", "Rock"}
+	inp := []string{"Mic"}
+	app.presets[.Output], app.presets[.Input] = out, inp
+	app.active[.Output] = "Rock"
+	app.running, app.effects_on = true, true
+	items := tray_menu(app, false)
+	find :: proc(items: []Tray_Item, label: string) -> (Tray_Item, bool) {
+		for it in items do if it.label == label do return it, true
+		return {}, false
+	}
+	rock, has_rock := find(items, "Rock")
+	testing.expect(t, has_rock && rock.type == .Radio && rock.checked && rock.enabled)
+	testing.expect_value(t, rock.command, Tray_Command{kind = .Activate_Preset, preset_kind = .Output, name = "Rock"})
+	input, _ := find(items, "Input")
+	mic, _ := find(items, "Mic")
+	testing.expect(t, input.type == .Submenu && mic.parent == input.id) // input presets in a submenu
+	effects, _ := find(items, "Effects on")
+	testing.expect(t, effects.checked && effects.command == Tray_Command{kind = .Set_Effects, on = false})
+	_, has_start := find(items, "Start EasyEffects")
+	testing.expect(t, !has_start)
+	testing.expect_value(t, items[len(items) - 1].command.kind, Tray_Command_Kind.Quit)
+
+	app.running = false
+	items = tray_menu(app, false)
+	testing.expect_value(t, items[0].command.kind, Tray_Command_Kind.Start) // first when EasyEffects is down
+	rock, _ = find(items, "Rock")
+	testing.expect(t, !rock.enabled)
+
+	many := make([]string, 15, context.temp_allocator)
+	for &s, i in many do s = fmt.tprintf("P%d", i)
+	app.presets[.Output] = many
+	app.running = true
+	items = tray_menu(app, false)
+	more, has_more := find(items, "More presets...")
+	testing.expect(t, has_more && more.command.kind == .Show_Window) // capped at TRAY_MAX_PRESETS
+	_, has_last := find(items, "P14")
+	testing.expect(t, !has_last)
+
+	login, _ := find(tray_menu(app, true), "Start at login")
+	testing.expect(t, login.checked && login.command == Tray_Command{kind = .Set_Autostart, on = false})
+
+	icon := tray_icon(22, context.temp_allocator)
+	testing.expect_value(t, len(icon), 22 * 22 * 4)
+	testing.expect_value(t, icon[(20 * 22 + 4) * 4], ACCENT.a) // a bar pixel near the bottom, ARGB
+	testing.expect_value(t, icon[0], 0) // transparent corner
 }

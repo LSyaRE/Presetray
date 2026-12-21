@@ -38,6 +38,8 @@ Msg :: enum {
 	No_Presets,
 	No_Presets_Hint,
 	Keys_Hint,
+	Delete_Key,
+	Back,
 	Read_Error,
 	Not_Running_Retry,
 	Unknown_Active,
@@ -92,6 +94,19 @@ Msg :: enum {
 	Save_Failed,
 	Saved_Old_Kept,
 	Changed_On_Disk,
+	Conflict_Title,
+	Save_As_Copy,
+	Reload,
+	Saved_As_Copy,
+	Value_Clamped,
+	Value_Invalid,
+	Keys_More,
+	Settings_Done,
+	Hidden_Settings,
+	Reload_Discard,
+	Removed_Undo,
+	Reset_Undo,
+	Undone,
 	Open_Failed,
 	Discard_Title,
 	Discard_Body,
@@ -102,7 +117,22 @@ Msg :: enum {
 	Add_Effect_Title,
 	Settings_Button,
 	Settings_Title,
-	Settings_Hint,
+	Settings_Keys_Hint,
+	Apply_Listen,
+	Listening,
+	Listening_Note,
+	Listen_Undone,
+	Listen_Needs_Engine,
+	Restore_Failed,
+	Discard_Listened_Body,
+	Unsaved,
+	Listening_Short,
+	Help_Button,
+	Help_Title,
+	Help_Text,
+	Current_Tag,
+	In_Preset_Tag,
+	Picker_Keys_Hint,
 	Defaults,
 	Done,
 	Autoload_Button,
@@ -119,6 +149,12 @@ Msg :: enum {
 	Rule_Failed,
 	Devices_Failed,
 	Autoload_Keys_Hint,
+	Tray_More,
+	Tray_Open,
+	Tray_Quit,
+	Tray_Autostart,
+	Autostart_Failed,
+	No_Tray,
 	Refreshed,
 	Language_Saved,
 	Language_Save_Failed,
@@ -143,7 +179,9 @@ MESSAGES := [Lang][Msg]string {
 		.System               = "System",
 		.No_Presets           = "No %s presets yet.",
 		.No_Presets_Hint      = "Presets saved in EasyEffects will show up here.",
-		.Keys_Hint            = "Up/Down to choose, Enter to activate, Tab to switch, F5 to refresh",
+		.Keys_Hint            = "Up/Down: choose · Enter: activate · Tab: next control · Ctrl+Tab: Output/Input · F1: help",
+		.Delete_Key           = "Del",
+		.Back                 = "Back",
 		.Read_Error           = "Couldn't read %s presets: %v",
 		.Not_Running_Retry    = "EasyEffects is not running. Start it, then try again.",
 		.Unknown_Active       = "EasyEffects isn't running, so the active preset is unknown.",
@@ -197,20 +235,48 @@ MESSAGES := [Lang][Msg]string {
 		.Saved                = "Saved \"%s\".",
 		.Save_Failed          = "Couldn't save \"%s\": %v",
 		.Saved_Old_Kept       = "Saved \"%s\", but \"%s\" couldn't be moved to the trash.",
-		.Changed_On_Disk      = "\"%s\" changed on disk since you opened it. Cancel and open it again.",
+		.Changed_On_Disk      = "Something else (EasyEffects, maybe) saved \"%s\" since you opened it. Save your version as a new preset, or reload it as it is now and lose your changes. Esc goes back to editing.",
+		.Conflict_Title       = "\"%s\" changed on disk",
+		.Save_As_Copy         = "Save as a copy",
+		.Reload               = "Reload",
+		.Saved_As_Copy        = "Your changes are saved as \"%s\".",
+		.Value_Clamped        = "%s is the limit for %s.",
+		.Value_Invalid        = "Type a number, such as 6.5.",
+		.Keys_More            = "F1: help and all keys",
+		.Settings_Done        = "Done",
+		.Hidden_Settings      = "Its bands, modes and files aren't shown here; they stay as they are (change them in EasyEffects).",
+		.Reload_Discard       = "Reload, drop mine",
+		.Removed_Undo         = "Removed %s. Ctrl+Z puts it back.",
+		.Reset_Undo           = "%s is back to its defaults. Ctrl+Z undoes it.",
+		.Undone               = "Undone.",
 		.Open_Failed          = "Couldn't read \"%s\".",
 		.Discard_Title        = "Discard changes?",
 		.Discard_Body         = "Your changes to \"%s\" will be lost.",
 		.Discard              = "Discard",
 		.Keep_Editing         = "Keep editing",
-		.Editor_Keys_Hint     = "Enter to save, Esc to cancel",
+		.Editor_Keys_Hint     = "Tab: next · Ins: add · Alt+Up/Down: move · Space: on/off · Del: remove · Enter: settings · Ctrl+Z: undo · Ctrl+S: save",
 		.Add_Effect_Button    = "+ Add effect",
 		.Add_Effect_Title     = "Add effect",
 		.Settings_Button      = "Settings...",
 		.Settings_Title       = "%s settings",
-		.Settings_Hint        = "Saved with the preset; you'll hear them after Save.",
+		.Settings_Keys_Hint   = "Up/Down: choose · Left/Right: adjust · Enter: type · Right-click: default · Ctrl+R: all defaults · Ctrl+Enter: listen",
+		.Apply_Listen         = "Apply and listen",
+		.Listening            = "Playing \"%s\" with your changes.",
+		.Listening_Note       = "Playing in EasyEffects now. Cancel in the editor puts it back as it was.",
+		.Listen_Undone        = "\"%s\" is back as it was.",
+		.Listen_Needs_Engine  = "Start EasyEffects to listen to your changes.",
+		.Restore_Failed       = "Couldn't put \"%s\" back as it was: %v",
+		.Discard_Listened_Body = "\"%s\" goes back to how it was before Apply and listen, and EasyEffects loads what it had before.",
+		.Unsaved              = "Unsaved changes",
+		.Listening_Short      = "Playing, not saved · Cancel reverts",
+		.Help_Button          = "Help",
+		.Help_Title           = "Help",
+		.Help_Text            = "Presets: pick one from the list to see its effects, then press Activate (or Enter) to load it in EasyEffects. Most used presets are one click away (Alt+1 to Alt+5). Effects on/off (Ctrl+B) switches every effect off or on at once. Tab moves between controls, Ctrl+Tab between Output and Input. A crossed-out effect is switched off in that preset.\nEdit (Ctrl+E): rename a preset; add, remove, reorder and switch its effects; adjust their settings. Apply and listen (Ctrl+Enter) lets you hear a change before saving, and Cancel puts the preset back as it was. Insert adds an effect, Ctrl+Z undoes, Ctrl+S saves.\nSettings: drag a slider, press Left/Right (Shift for bigger steps) or click the value to type it. The tick under a slider is EasyEffects' default; right-click a setting to go back to it, or Ctrl+R for the whole effect.\nAutoload (Ctrl+L): choose the preset EasyEffects loads when sound plays through a device's port, such as headphones.\nDeleted presets go to the trash and can be restored from your file manager. effects_arch only edits EasyEffects' own files; EasyEffects still does the sound.",
+		.Current_Tag          = "current",
+		.In_Preset_Tag        = "in this preset",
+		.Picker_Keys_Hint     = "Up/Down or a letter: choose · Enter: pick · Esc: cancel",
 		.Defaults             = "Defaults",
-		.Done                 = "Done",
+		.Done                 = "Close",
 		.Autoload_Button      = "Autoload...",
 		.Autoload_Title       = "Autoload",
 		.Autoload_Hint        = "EasyEffects loads the chosen preset when a device starts playing through that port.",
@@ -224,7 +290,13 @@ MESSAGES := [Lang][Msg]string {
 		.Rule_Removed         = "Removed the rule for %s.",
 		.Rule_Failed          = "Couldn't change the rule for %s.",
 		.Devices_Failed       = "Couldn't list the devices (is pactl installed?).",
-		.Autoload_Keys_Hint   = "Tab to switch, F5 to refresh, Esc to go back",
+		.Autoload_Keys_Hint   = "Up/Down: choose · Enter: pick a preset · Ctrl+Tab: Output/Input · Esc: back",
+		.Tray_More            = "More presets...",
+		.Tray_Open            = "Open effects_arch",
+		.Tray_Quit            = "Quit",
+		.Tray_Autostart       = "Start at login",
+		.Autostart_Failed     = "Couldn't change the login entry in ~/.config/autostart.",
+		.No_Tray              = "No system tray found: closing the window quits the app.",
 		.Refreshed            = "Preset list refreshed.",
 		.Language_Saved       = "Language saved.",
 		.Language_Save_Failed = "Couldn't save the language: %v",
@@ -246,7 +318,9 @@ MESSAGES := [Lang][Msg]string {
 		.System               = "Sistema",
 		.No_Presets           = "Aún no hay preajustes de %s.",
 		.No_Presets_Hint      = "Los preajustes guardados en EasyEffects aparecerán aquí.",
-		.Keys_Hint            = "Arriba/Abajo: elegir · Intro: activar · Tab: cambiar · F5: actualizar",
+		.Keys_Hint            = "Arriba/Abajo: elegir · Intro: activar · Tab: siguiente control · Ctrl+Tab: Salida/Entrada · F1: ayuda",
+		.Delete_Key           = "Supr",
+		.Back                 = "Volver",
 		.Read_Error           = "No se pudieron leer los preajustes de %s: %v",
 		.Not_Running_Retry    = "EasyEffects no está en ejecución. Ábrelo y vuelve a intentarlo.",
 		.Unknown_Active       = "EasyEffects no está en ejecución: no se sabe qué preajuste está activo.",
@@ -294,26 +368,54 @@ MESSAGES := [Lang][Msg]string {
 		.Name_Label           = "Nombre",
 		.Effects_Order        = "Efectos, en orden de procesamiento",
 		.Editor_No_Effects    = "Aún no hay efectos. Añade uno con \"+ Añadir efecto\".",
-		.On                   = "Activo",
+		.On                   = "Encendido",
 		.Off                  = "Apagado",
 		.Save                 = "Guardar",
 		.Saved                = "\"%s\" guardado.",
 		.Save_Failed          = "No se pudo guardar \"%s\": %v",
 		.Saved_Old_Kept       = "\"%s\" guardado, pero \"%s\" no se pudo mover a la papelera.",
-		.Changed_On_Disk      = "\"%s\" cambió en el disco desde que lo abriste. Cancela y vuelve a abrirlo.",
+		.Changed_On_Disk      = "Algo (quizá EasyEffects) guardó \"%s\" desde que lo abriste. Guarda tu versión como un preajuste nuevo, o vuelve a cargarlo como está ahora y pierde tus cambios. Esc vuelve a la edición.",
+		.Conflict_Title       = "\"%s\" cambió en el disco",
+		.Save_As_Copy         = "Guardar como copia",
+		.Reload               = "Volver a cargar",
+		.Saved_As_Copy        = "Tus cambios se guardaron como \"%s\".",
+		.Value_Clamped        = "%s es el límite para %s.",
+		.Value_Invalid        = "Escribe un número, como 6,5.",
+		.Keys_More            = "F1: ayuda y todas las teclas",
+		.Settings_Done        = "Listo",
+		.Hidden_Settings      = "Sus bandas, modos y archivos no se muestran aquí; se quedan como están (cámbialos en EasyEffects).",
+		.Reload_Discard       = "Recargar, tirar lo mío",
+		.Removed_Undo         = "Se quitó %s. Ctrl+Z lo devuelve.",
+		.Reset_Undo           = "%s volvió a sus valores por defecto. Ctrl+Z lo deshace.",
+		.Undone               = "Deshecho.",
 		.Open_Failed          = "No se pudo leer \"%s\".",
 		.Discard_Title        = "¿Descartar los cambios?",
 		.Discard_Body         = "Se perderán los cambios en \"%s\".",
 		.Discard              = "Descartar",
 		.Keep_Editing         = "Seguir editando",
-		.Editor_Keys_Hint     = "Intro: guardar · Esc: cancelar",
+		.Editor_Keys_Hint     = "Tab: siguiente · Insert: añadir · Alt+flechas: mover · Espacio: encender/apagar · Supr: quitar · Intro: ajustes · Ctrl+Z: deshacer · Ctrl+S: guardar",
 		.Add_Effect_Button    = "+ Añadir efecto",
 		.Add_Effect_Title     = "Añadir efecto",
 		.Settings_Button      = "Ajustes...",
 		.Settings_Title       = "Ajustes de %s",
-		.Settings_Hint        = "Se guardan con el preajuste; los oirás después de Guardar.",
+		.Settings_Keys_Hint   = "Arriba/Abajo: elegir · Izq./Der.: ajustar · Intro: escribir · Clic der.: defecto · Ctrl+R: todo por defecto · Ctrl+Intro: oír",
+		.Apply_Listen         = "Aplicar y escuchar",
+		.Listening            = "Sonando \"%s\" con tus cambios.",
+		.Listening_Note       = "Ya suena en EasyEffects. Cancelar en el editor lo deja como estaba.",
+		.Listen_Undone        = "\"%s\" ha vuelto a como estaba.",
+		.Listen_Needs_Engine  = "Inicia EasyEffects para escuchar tus cambios.",
+		.Restore_Failed       = "No se pudo dejar \"%s\" como estaba: %v",
+		.Discard_Listened_Body = "\"%s\" vuelve a como estaba antes de Aplicar y escuchar, y EasyEffects carga lo que tenía antes.",
+		.Unsaved              = "Cambios sin guardar",
+		.Listening_Short      = "Sonando, sin guardar · Cancelar lo revierte",
+		.Help_Button          = "Ayuda",
+		.Help_Title           = "Ayuda",
+		.Help_Text            = "Preajustes: elige uno de la lista para ver sus efectos y pulsa Activar (o Intro) para cargarlo en EasyEffects. Los más usados están a un clic (Alt+1 a Alt+5). Efectos activos (Ctrl+B) apaga o enciende todos los efectos a la vez. Tab pasa de un control a otro y Ctrl+Tab entre Salida y Entrada. Un efecto tachado está apagado en ese preajuste.\nEditar (Ctrl+E): cambia el nombre de un preajuste; añade, quita, ordena y enciende o apaga sus efectos; ajusta sus valores. Aplicar y escuchar (Ctrl+Intro) te deja oír un cambio antes de guardarlo, y Cancelar deja el preajuste como estaba. Insert añade un efecto, Ctrl+Z deshace, Ctrl+S guarda.\nAjustes: arrastra un deslizador, pulsa Izq./Der. (Mayús para pasos grandes) o haz clic en el valor para escribirlo. La marca bajo un deslizador es el valor por defecto de EasyEffects; clic derecho en un ajuste para volver a él, o Ctrl+R para todo el efecto.\nCarga automática (Ctrl+L): elige el preajuste que EasyEffects carga cuando el sonido sale por un puerto de un dispositivo, como los auriculares.\nLos preajustes eliminados van a la papelera y se pueden recuperar desde tu gestor de archivos. effects_arch solo edita los archivos de EasyEffects; el sonido lo sigue haciendo EasyEffects.",
+		.Current_Tag          = "actual",
+		.In_Preset_Tag        = "en este preajuste",
+		.Picker_Keys_Hint     = "Arriba/Abajo o una letra: elegir · Intro: escoger · Esc: cancelar",
 		.Defaults             = "Predeterminados",
-		.Done                 = "Listo",
+		.Done                 = "Cerrar",
 		.Autoload_Button      = "Carga automática...",
 		.Autoload_Title       = "Carga automática",
 		.Autoload_Hint        = "EasyEffects carga el preajuste elegido cuando un dispositivo empieza a sonar por ese puerto.",
@@ -327,7 +429,13 @@ MESSAGES := [Lang][Msg]string {
 		.Rule_Removed         = "Se quitó la regla de %s.",
 		.Rule_Failed          = "No se pudo cambiar la regla de %s.",
 		.Devices_Failed       = "No se pudieron listar los dispositivos (¿está instalado pactl?).",
-		.Autoload_Keys_Hint   = "Tab: cambiar · F5: actualizar · Esc: volver",
+		.Autoload_Keys_Hint   = "Arriba/Abajo: moverse · Intro: elegir preajuste · Ctrl+Tab: Salida/Entrada · Esc: volver",
+		.Tray_More            = "Más preajustes...",
+		.Tray_Open            = "Abrir effects_arch",
+		.Tray_Quit            = "Salir",
+		.Tray_Autostart       = "Iniciar con la sesión",
+		.Autostart_Failed     = "No se pudo cambiar la entrada de inicio en ~/.config/autostart.",
+		.No_Tray              = "No hay bandeja del sistema: cerrar la ventana cierra la app.",
 		.Refreshed            = "Lista de preajustes actualizada.",
 		.Language_Saved       = "Idioma guardado.",
 		.Language_Save_Failed = "No se pudo guardar el idioma: %v",
@@ -413,6 +521,47 @@ save_language :: proc(s: Language_Setting) -> os.Error {
 	dir, path := language_file() or_return
 	if err := os.make_directory_all(dir); err != nil && err != .Exist do return err
 	return os.write_entire_file(path, LANGUAGE_FILE_VALUE[s])
+}
+
+// One line on what an effect does, for the "Add effect" list and its settings; "" for an unknown id.
+effect_description :: proc(id: string) -> string {
+	en, es: string
+	switch id {
+	case "autogain":              en, es = "Keeps loudness steady by adjusting the volume automatically.", "Mantiene el volumen constante ajustándolo automáticamente."
+	case "autotune":              en, es = "Corrects the pitch of a voice to the nearest note.", "Corrige la afinación de una voz a la nota más cercana."
+	case "bass_enhancer":         en, es = "Adds harmonics so the bass sounds fuller, even on small speakers.", "Añade armónicos para que los graves suenen más llenos, incluso en altavoces pequeños."
+	case "bass_loudness":         en, es = "Boosts the bass at low volume, where the ear hears less of it.", "Refuerza los graves a volumen bajo, donde el oído los percibe menos."
+	case "compressor":            en, es = "Narrows the gap between loud and quiet parts.", "Reduce la diferencia entre las partes fuertes y las suaves."
+	case "convolver":             en, es = "Applies an impulse response: a room's reverb, or speaker and headphone correction.", "Aplica una respuesta de impulso: la reverberación de una sala o una corrección de altavoces o auriculares."
+	case "crossfeed":             en, es = "Blends a little of each channel into the other, for less tiring headphone listening.", "Mezcla un poco de cada canal en el otro, para escuchar con auriculares sin cansarse."
+	case "crosstalk_canceller":   en, es = "Cuts the sound of each speaker reaching the opposite ear, for a wider stereo image.", "Reduce el sonido de cada altavoz que llega al oído contrario, para un estéreo más amplio."
+	case "crusher":               en, es = "Lowers bit depth and sample rate for a lo-fi, distorted sound.", "Reduce la resolución y la frecuencia de muestreo para un sonido lo-fi y distorsionado."
+	case "crystalizer":           en, es = "Sharpens transients so compressed audio sounds crisper.", "Realza los transitorios para que el audio comprimido suene más nítido."
+	case "deepfilternet":         en, es = "Removes background noise from a voice with a neural network.", "Elimina el ruido de fondo de una voz con una red neuronal."
+	case "deesser":               en, es = "Softens harsh s and sh sounds in a voice.", "Suaviza las eses y otros sonidos sibilantes de una voz."
+	case "delay":                 en, es = "Delays the left or right channel, to line up speakers.", "Retrasa el canal izquierdo o el derecho, para alinear altavoces."
+	case "echo_canceller":        en, es = "Removes the speakers' sound that the microphone picks up.", "Elimina del micrófono el sonido que capta de los altavoces."
+	case "equalizer":             en, es = "Raises or lowers frequency bands to shape the tone.", "Sube o baja bandas de frecuencia para dar forma al tono."
+	case "exciter":               en, es = "Adds high harmonics for more presence and brightness.", "Añade armónicos agudos para dar más presencia y brillo."
+	case "expander":              en, es = "Makes quiet parts quieter: the opposite of a compressor.", "Hace más suaves las partes suaves: lo contrario de un compresor."
+	case "filter":                en, es = "Cuts frequencies above, below or around a point (low-pass, high-pass, band).", "Corta frecuencias por encima, por debajo o alrededor de un punto (paso bajo, paso alto, banda)."
+	case "gate":                  en, es = "Mutes the sound while it stays below a threshold, such as noise between words.", "Silencia el sonido mientras está bajo un umbral, como el ruido entre palabras."
+	case "harmonizer":            en, es = "Adds voices at other pitches to make harmonies.", "Añade voces en otros tonos para formar armonías."
+	case "level_meter":           en, es = "Measures loudness (LUFS) without changing the sound.", "Mide la sonoridad (LUFS) sin cambiar el sonido."
+	case "limiter":               en, es = "Keeps peaks under a ceiling so the sound never clips.", "Mantiene los picos bajo un techo para que el sonido nunca sature."
+	case "loudness":              en, es = "Adapts the tone to the volume, so music keeps its balance when quiet.", "Adapta el tono al volumen, para que la música conserve su equilibrio a volumen bajo."
+	case "maximizer":             en, es = "Raises the overall loudness while keeping peaks under control.", "Sube la sonoridad general manteniendo los picos bajo control."
+	case "midside_equalizer":     en, es = "Equalizes the centre (mid) and the sides of the stereo image separately.", "Ecualiza por separado el centro (mid) y los lados de la imagen estéreo."
+	case "multiband_compressor":  en, es = "A compressor that works on several frequency bands separately.", "Un compresor que trabaja por separado en varias bandas de frecuencia."
+	case "multiband_gate":        en, es = "A gate that works on several frequency bands separately.", "Una puerta de ruido que trabaja por separado en varias bandas de frecuencia."
+	case "pitch":                 en, es = "Shifts the pitch up or down without changing the speed.", "Sube o baja el tono sin cambiar la velocidad."
+	case "reverb":                en, es = "Adds the reflections of a room or hall.", "Añade las reflexiones de una sala o un auditorio."
+	case "rnnoise":               en, es = "Removes background noise from a voice with a small neural network.", "Elimina el ruido de fondo de una voz con una red neuronal pequeña."
+	case "speex":                 en, es = "Noise suppression, echo removal and gain control for a voice (Speex).", "Supresión de ruido, eliminación de eco y control de ganancia para una voz (Speex)."
+	case "stereo_tools":          en, es = "Adjusts stereo width, balance, panning and channel phase.", "Ajusta la anchura estéreo, el balance, el panorama y la fase de los canales."
+	case "voice_suppressor":      en, es = "Lowers the voice in the centre of a song, karaoke-style.", "Baja la voz del centro de una canción, como en un karaoke."
+	}
+	return lang == .Spanish ? es : en
 }
 
 // Display name of an EasyEffects effect id ("bass_enhancer"); unknown ids show as written, with
