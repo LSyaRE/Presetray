@@ -103,7 +103,7 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 - [x] Presets sort ignoring case.
 - [x] Disabled move arrows are visible; "Settings..." is hidden for effects with nothing to adjust; "No rule" is set apart by a rule in the picker.
 
-## Later rounds (independent reviews: 28, 28, 29 out of 40)
+## Later rounds (independent reviews: 28, 28, 29, 31, 30, 29 out of 40)
 
 - [x] A typed value, the slider and the saved file agree: a typed 6.5 shows as 6.5. A value out of range is set to the limit and the note says so; text that isn't a number says so too.
 - [x] The value typed in a settings box is kept when a button or another row is clicked.
@@ -124,8 +124,20 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 - [x] Most used shows "+N" for chips that don't fit. The on half of Output/Input is underlined, not only lighter. "No rule" in Autoload reads as a value, not a disabled button.
 - [x] Settings show units and a default tick under each slider; each effect has a one-line description.
 
+- [x] "Apply and listen" also keeps the original on disk (`~/.config/effects_arch/listening/`); if the app dies before Save or Cancel, the next start puts the preset back, unless it was changed since.
+- [x] "Number of bands" is no longer a slider: it changed bands the editor can't show.
+- [x] The settings dialog has Cancel (and Esc), which takes back what changed in it; Done keeps it. Backspace resets the focused setting.
+- [x] An Undo button next to "+ Add effect". Insert alone opens Add effect (Ctrl+N stays "New preset").
+- [x] Main-screen Tab follows the screen (Effects, Output/Input, Autoload, select, ...); bare Left/Right no longer flip Output/Input.
+
+- [x] Ctrl+Z in the settings dialog stops at what changed in it; the dialog clears older status messages; F1 help scrolls with the arrows, Page Up/Down, Home and End.
+- [x] An autoload rule whose preset is gone gets a red dot instead of a greyed label.
+- [x] The tray always lists the active preset, even past the first 10, and the Input submenu also ends in "More presets...".
+
 ## Still open
 
+- Editing equalizer bands: the most asked-for missing piece in every review.
+- A three-button conflict dialog (Back to editing / Reload / Save as a copy).
 - Per-setting descriptions (only effects have one).
 - Search in "Add effect".
 - The visual identity is a generic dark tool: nothing in it says sound.

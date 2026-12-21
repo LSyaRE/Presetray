@@ -83,19 +83,20 @@ tray_menu :: proc(app: App, autostart: bool) -> []Tray_Item {
 		add(&items, &next, {type = .Separator, enabled = true})
 	}
 	add(&items, &next, {type = .Label, label = tr(KIND_MSG[.Output])})
+	// The first TRAY_MAX_PRESETS presets, plus the active one if it comes later (so it's never missing),
+	// then "More presets..." when some are left out.
 	for name, i in app.presets[.Output] {
-		if i == TRAY_MAX_PRESETS {
-			add(&items, &next, {type = .Normal, label = tr(.Tray_More), enabled = true, command = {kind = .Show_Window}})
-			break
-		}
+		if i >= TRAY_MAX_PRESETS && name != app.active[.Output] do continue
 		add(&items, &next, {type = .Radio, label = name, checked = name == app.active[.Output], enabled = usable, command = {kind = .Activate_Preset, preset_kind = .Output, name = name}})
 	}
+	if len(app.presets[.Output]) > TRAY_MAX_PRESETS do add(&items, &next, {type = .Normal, label = tr(.Tray_More), enabled = true, command = {kind = .Show_Window}})
 	if len(app.presets[.Input]) > 0 {
 		sub := add(&items, &next, {type = .Submenu, label = tr(KIND_MSG[.Input]), enabled = true})
 		for name, i in app.presets[.Input] {
-			if i == TRAY_MAX_PRESETS do break
+			if i >= TRAY_MAX_PRESETS && name != app.active[.Input] do continue
 			add(&items, &next, {parent = sub, type = .Radio, label = name, checked = name == app.active[.Input], enabled = usable, command = {kind = .Activate_Preset, preset_kind = .Input, name = name}})
 		}
+		if len(app.presets[.Input]) > TRAY_MAX_PRESETS do add(&items, &next, {parent = sub, type = .Normal, label = tr(.Tray_More), enabled = true, command = {kind = .Show_Window}})
 	}
 	add(&items, &next, {type = .Separator, enabled = true})
 	add(&items, &next, {type = .Check, label = tr(.Effects_On), checked = app.effects_on, enabled = usable, command = {kind = .Set_Effects, on = !app.effects_on}})

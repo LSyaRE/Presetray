@@ -61,7 +61,7 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	// Ctrl+S, not Enter, saves: Enter in the name field shouldn't write the whole preset.
 	if ctrl && rl.IsKeyPressed(.S) && editor_name_problem(app) == nil do append(out, Save_Editor{})
 	if ctrl && rl.IsKeyPressed(.Z) do append(out, Undo_Editor{})
-	if rl.IsKeyPressed(.INSERT) || (ctrl && rl.IsKeyPressed(.N)) {
+	if rl.IsKeyPressed(.INSERT) {
 		ui.picker_open = true
 		ui.picker_scroll, ui.picker_focus = 0, 0
 		for rl.GetCharPressed() != 0 {}
@@ -129,10 +129,7 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	case rl.IsKeyPressed(.DELETE):
 		append(out, Remove_Effect{i})
 	case (rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER)) && len(effect_params(effects[i].id)) > 0:
-		ui.settings_for = i
-		ui.settings_scroll = 0
-		ui.param_focus, ui.param_edit = 0, -1
-		slider_drag = -1
+		open_settings(ui, i, out)
 	}
 }
 
@@ -147,7 +144,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 
 	text(fonts.small, tr(.Name_Label), {PAD, 84}, MUTED)
 	name_r := rl.Rectangle{PAD, 104, w - 2 * PAD, 40}
-	text_field(fonts.body, name_r, &ui.editor_name, tr(.Name_Placeholder), focused = !ui.editor_in_list && ui.editor_button == 0)
+	text_field(fonts.body, name_r, &ui.editor_name, tr(.Name_Placeholder), focused = !ui.editor_in_list && ui.editor_button == 0 && !input_blocked)
 	if rl.IsMouseButtonPressed(.LEFT) && rl.CheckCollisionPointRec(mouse(), name_r) do ui.editor_in_list = false
 	problem, has_problem := editor_name_problem(app).?
 	if has_problem do text(fonts.small, fit(fonts.small, tr(problem), w - 2 * PAD), {PAD, 152}, ERROR)
@@ -159,18 +156,22 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	y := h - FOOTER_H - 16 - 36
 	save_r := rl.Rectangle{w - PAD - 150, y, 150, 36}
 	cancel_r := rl.Rectangle{save_r.x - 8 - 110, y, 110, 36}
-	add_r := rl.Rectangle{PAD, y, max(150, measure(fonts.body, tr(.Add_Effect_Button)) + 90), 36}
-	if button(fonts.body, add_r, tr(.Add_Effect_Button), focused = ui.editor_button == 1, shortcut = "Ins") {
+	wide := w >= 700 // room for the keys on the buttons
+	add_r := rl.Rectangle{PAD, y, measure(fonts.body, tr(.Add_Effect_Button)) + (wide ? 80 : 32), 36}
+	if button(fonts.body, add_r, tr(.Add_Effect_Button), focused = ui.editor_button == 1, shortcut = wide ? "Ins" : "") {
 		ui.picker_open = true
 		ui.picker_scroll, ui.picker_focus = 0, 0
 	}
+	// Undo where a mouse user can see it, not only as Ctrl+Z.
+	undo_r := rl.Rectangle{add_r.x + add_r.width + 8, y, measure(fonts.small, tr(.Undo_Button)) + (wide ? 76 : 28), 36}
+	if button(fonts.small, undo_r, tr(.Undo_Button), enabled = len(e.history) > 0, shortcut = wide ? "Ctrl+Z" : "") do append(out, Undo_Editor{})
 	if button(fonts.body, cancel_r, tr(.Cancel), focused = ui.editor_button == 2) do append(out, Close_Editor{})
 	// Unsaved changes, and whether they are already playing (Apply and listen) and how to take them back.
 	if editor_dirty(e) || e.listened {
 		label, color := tr(.Unsaved), MUTED
 		if e.listened do label, color = tr(.Listening_Short), ACCENT
-		room := cancel_r.x - 16 - (add_r.x + add_r.width + 24)
-		label = fit(fonts.small, label, room)
+		room := cancel_r.x - 16 - (undo_r.x + undo_r.width + 24)
+		label = fit(fonts.small, label, max(room, 0))
 		lx := cancel_r.x - 16 - measure(fonts.small, label)
 		rl.DrawCircleV({lx - 10, y + 18}, 3, color)
 		text(fonts.small, label, {lx, y + (36 - f32(fonts.small.baseSize)) / 2}, color)
@@ -270,13 +271,26 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if toggle(fonts.small, toggle_r, "", effect.enabled) do append(out, Toggle_Effect{i})
 		if cross_button(remove_r) do append(out, Remove_Effect{i})
 		// No button at all for an effect with nothing to adjust here, rather than a disabled one.
-		if len(effect_params(effect.id)) > 0 && button(fonts.small, settings_r, tr(.Settings_Button)) {
-			ui.settings_for = i
-			ui.settings_scroll = 0
-			ui.param_focus, ui.param_edit = 0, -1
-			slider_drag = -1
-		}
+		if len(effect_params(effect.id)) > 0 && button(fonts.small, settings_r, tr(.Settings_Button)) do open_settings(ui, i, out)
 	}
+}
+
+// Opens effect i's settings; the model notes where the history stands, so Cancel can go back to it.
+@(private = "file")
+open_settings :: proc(ui: ^Ui, i: int, out: ^Actions) {
+	ui.settings_for, ui.settings_button = i, 0
+	ui.settings_scroll = 0
+	ui.param_focus, ui.param_edit = 0, -1
+	slider_drag = -1
+	append(out, Mark_Settings{})
+}
+
+// Closes the settings dialog: keeping its changes, or (cancel) taking them all back.
+@(private = "file")
+close_settings :: proc(ui: ^Ui, out: ^Actions, cancel: bool) {
+	if cancel do append(out, Cancel_Settings{})
+	ui.settings_for, ui.settings_button = -1, 0
+	slider_drag = -1
 }
 
 // "bass_enhancer#1" -> ("bass_enhancer", "1").
@@ -303,29 +317,32 @@ settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		return
 	}
 	for rl.GetCharPressed() != 0 {}
+	// Esc cancels, as in every other dialog: the settings go back to how they were when it opened.
 	if rl.IsKeyPressed(.ESCAPE) {
-		ui.settings_for, ui.settings_button = -1, 0
+		close_settings(ui, out, cancel = true)
 		return
 	}
 	// Tab: the settings, then Defaults, Done and Apply and listen.
 	if rl.IsMouseButtonPressed(.LEFT) do ui.settings_button = 0
 	if rl.IsKeyPressed(.TAB) {
 		back := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-		ui.settings_button = (ui.settings_button + (back ? 3 : 1)) % 4
-		if ui.settings_button == 0 && len(params) == 0 do ui.settings_button = back ? 3 : 1
+		ui.settings_button = (ui.settings_button + (back ? 4 : 1)) % 5
+		if ui.settings_button == 0 && len(params) == 0 do ui.settings_button = back ? 4 : 1
 	}
 	if ui.settings_button > 0 && !ctrl_down() {
 		if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) {
 			switch ui.settings_button {
 			case 1: append(out, Reset_Effect{effect.key})
-			case 2: ui.settings_for, ui.settings_button = -1, 0
-			case 3: if can_listen(app) do append(out, Save_Editor{listen = true})
+			case 2: close_settings(ui, out, cancel = true)
+			case 3: close_settings(ui, out, cancel = false)
+			case 4: if can_listen(app) do append(out, Save_Editor{listen = true})
 			}
 		}
 		return
 	}
 	if ctrl_down() {
-		if rl.IsKeyPressed(.Z) do append(out, Undo_Editor{})
+		// Only what changed in this dialog: older steps could bring back an effect and shift the list.
+		if rl.IsKeyPressed(.Z) && len(app.editor.history) > app.editor.settings_mark do append(out, Undo_Editor{})
 		if rl.IsKeyPressed(.R) do append(out, Reset_Effect{effect.key})
 		if (rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER)) && can_listen(app) do append(out, Save_Editor{listen = true})
 		return
@@ -339,6 +356,11 @@ settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	value := param_value(app.editor, effect.key, p)
 	dir: f64 = key(.RIGHT) ? 1 : key(.LEFT) ? -1 : 0
 	enter := rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER)
+	// Backspace puts the focused setting back to its default, like a right-click on it.
+	if rl.IsKeyPressed(.BACKSPACE) {
+		append(out, Set_Param{effect.key, p.key, p.default})
+		return
+	}
 	if p.type == .Bool {
 		if dir != 0 do append(out, Set_Param{effect.key, p.key, dir > 0 ? 1 : 0})
 		if rl.IsKeyPressed(.SPACE) || enter do append(out, Set_Param{effect.key, p.key, value != 0 ? 0 : 1})
@@ -492,25 +514,30 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	if note == tr(.Settings_Keys_Hint) && measure(fonts.small, note) > box.width - 48 do note = tr(.Keys_More)
 	text(fonts.small, fit(fonts.small, note, box.width - 48), {x, list.y + list_h + 10}, note_color)
 
-	// Defaults on the left (resets this effect); Close, then Apply and listen (the action that makes
-	// the change live, so the green one) on the right.
+	// Defaults on the left (resets this effect); Cancel, Done, then Apply and listen (the action that
+	// makes the change live, so the green one) on the right.
 	by := box.y + box.height - 24 - 36
-	defaults_w := max(120, measure(fonts.body, tr(.Defaults)) + 32)
-	if button(fonts.body, {x, by, defaults_w, 36}, tr(.Defaults), focused = ui.settings_button == 1) {
+	defaults_w := measure(fonts.small, tr(.Defaults)) + 28
+	if button(fonts.small, {x, by, defaults_w, 36}, tr(.Defaults), focused = ui.settings_button == 1) {
 		commit_param_edit(app, ui, out)
 		append(out, Reset_Effect{effect.key})
 	}
 	listen_w := measure(fonts.body, tr(.Apply_Listen)) + 32
 	listen_r := rl.Rectangle{box.x + box.width - 24 - listen_w, by, listen_w, 36}
-	if button(fonts.body, listen_r, tr(.Apply_Listen), enabled = can_listen(app), primary = true, focused = ui.settings_button == 3) {
+	if button(fonts.body, listen_r, tr(.Apply_Listen), enabled = can_listen(app), primary = true, focused = ui.settings_button == 4) {
 		commit_param_edit(app, ui, out)
 		append(out, Save_Editor{listen = true})
 	}
-	close_w := max(100, measure(fonts.body, tr(.Settings_Done)) + 32)
-	if button(fonts.body, {listen_r.x - 8 - close_w, by, close_w, 36}, tr(.Settings_Done), focused = ui.settings_button == 2) {
+	close_w := max(84, measure(fonts.body, tr(.Settings_Done)) + 28)
+	close_r := rl.Rectangle{listen_r.x - 8 - close_w, by, close_w, 36}
+	if button(fonts.body, close_r, tr(.Settings_Done), focused = ui.settings_button == 3) {
 		commit_param_edit(app, ui, out)
-		ui.settings_for = -1
-		slider_drag = -1
+		close_settings(ui, out, cancel = false)
+	}
+	cancel_w := max(84, measure(fonts.body, tr(.Cancel)) + 28)
+	if button(fonts.body, {close_r.x - 8 - cancel_w, by, cancel_w, 36}, tr(.Cancel), focused = ui.settings_button == 2) {
+		ui.param_edit = -1 // a half-typed value goes too
+		close_settings(ui, out, cancel = true)
 	}
 }
 

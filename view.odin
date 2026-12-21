@@ -58,7 +58,8 @@ Actions :: [dynamic]Action
 
 // The main screen's controls in Tab order. Up/Down and type-ahead always move the preset selection.
 Main_Focus :: enum {
-	Select,
+	Select, // first, so it is where Up/Down and Enter act before any Tab
+	Kind,
 	Primary,
 	Edit,
 	New,
@@ -70,6 +71,9 @@ Main_Focus :: enum {
 	Language,
 }
 
+// Tab follows the screen top to bottom, left to right.
+MAIN_TAB_ORDER := [?]Main_Focus{.Effects, .Kind, .Autoload, .Select, .Primary, .Edit, .New, .Duplicate, .Delete, .Help, .Language}
+
 // Whether the main screen's `f` should draw a focus ring this frame.
 has_focus :: proc(ui: Ui, f: Main_Focus) -> bool {
 	return ui.keyboard_nav && ui.focus == f
@@ -79,6 +83,14 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	if rl.IsKeyPressed(.F1) do ui.help_open, ui.help_scroll = !ui.help_open, 0
 	if ui.help_open {
 		if rl.IsKeyPressed(.ESCAPE) do ui.help_open = false
+		// Scrolled from the keyboard too; draw_help keeps it in range.
+		key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
+		if key(.DOWN) do ui.help_scroll += 40
+		if key(.UP) do ui.help_scroll -= 40
+		if key(.PAGE_DOWN) || key(.SPACE) do ui.help_scroll += 240
+		if key(.PAGE_UP) do ui.help_scroll -= 240
+		if rl.IsKeyPressed(.HOME) do ui.help_scroll = 0
+		if rl.IsKeyPressed(.END) do ui.help_scroll = 1e6
 		for rl.GetCharPressed() != 0 {}
 		return
 	}
@@ -137,12 +149,17 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	dialog_ok_focused = false
 	ctrl := ctrl_down()
 	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-	// Output/Input: Ctrl+Tab or Left/Right. Tab alone moves the focus, as in the editor and dialogs.
-	if (ctrl && rl.IsKeyPressed(.TAB)) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
+	// Output/Input: Ctrl+Tab (or Enter on the focused switch). Tab alone moves the focus, as in the
+	// editor and dialogs; bare arrows don't flip the tab, it was too easy to do by accident.
+	if ctrl && rl.IsKeyPressed(.TAB) {
 		append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
 	} else if rl.IsKeyPressed(.TAB) {
-		count := len(Main_Focus)
-		ui.focus = Main_Focus((int(ui.focus) + (shift ? count - 1 : 1)) % count)
+		at := 0
+		for f, i in MAIN_TAB_ORDER do if f == ui.focus do at = i
+		count := len(MAIN_TAB_ORDER)
+		// The first Tab lands on the select, where Up/Down already act.
+		if !ui.keyboard_nav do at = (at + count - (shift ? -1 : 1)) % count
+		ui.focus = MAIN_TAB_ORDER[(at + (shift ? count - 1 : 1)) % count]
 		ui.keyboard_nav = true
 		ui.open = false
 	}
@@ -167,6 +184,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	if press && ui.focus != .Select && !ctrl {
 		switch ui.focus {
 		case .Select:
+		case .Kind:      append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
 		case .Primary:
 			if !app.running do append(out, Start{})
 			else do append(out, Activate{})
@@ -500,6 +518,7 @@ draw_header :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 		append(out, Set_Effects{!app.effects_on})
 	}
 
+	if has_focus(ui, .Kind) do focus_ring({PAD, 84, 220, 32})
 	kind_switch(app, fonts, out)
 	// The preset list re-reads itself with each poll, so Refresh is only F5 now.
 	autoload_w := max(AUTOLOAD_W, measure(fonts.body, tr(.Autoload_Button)) + measure(fonts.small, "Ctrl+L") + 56)

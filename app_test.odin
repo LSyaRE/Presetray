@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(test)
 test_preset_name :: proc(t: ^testing.T) {
@@ -358,33 +359,36 @@ test_effect_params_table :: proc(t: ^testing.T) {
 
 @(test)
 test_param_values_and_saving :: proc(t: ^testing.T) {
-	fixture := `{"output": {"plugins_order": ["bass_enhancer#0", "equalizer#0"],
+	fixture := `{"output": {"plugins_order": ["bass_enhancer#0", "deesser#0", "equalizer#0"],
 		"bass_enhancer#0": {"bypass": false, "amount": 6.0, "floor-active": true},
+		"deesser#0": {"bypass": false, "laxity": 32},
 		"equalizer#0": {"bypass": false, "num-bands": 32}}}`
 	values, ok := parse_param_values(transmute([]byte)fixture, .Output)
 	defer { for k in values do delete(k); delete(values) }
 	testing.expect(t, ok)
 	testing.expect_value(t, values["bass_enhancer#0/amount"], 6.0)
 	testing.expect_value(t, values["bass_enhancer#0/floor-active"], 1.0)
-	testing.expect_value(t, values["equalizer#0/num-bands"], 32.0)
+	testing.expect_value(t, values["deesser#0/laxity"], 32.0)
 
 	changed := make(map[string]f64)
 	defer delete(changed)
 	changed["bass_enhancer#0/harmonics"] = 3.25
-	changed["equalizer#0/num-bands"] = 16
-	changed["equalizer#0/split-channels"] = 1
+	changed["deesser#0/laxity"] = 16
+	changed["bass_enhancer#0/floor-active"] = 0
 	changed["gone#0/x"] = 1
-	effects := []Effect{{key = "bass_enhancer#0", id = "bass_enhancer", enabled = true}, {key = "equalizer#0", id = "equalizer", enabled = true}}
+	effects := []Effect{{key = "bass_enhancer#0", id = "bass_enhancer", enabled = true}, {key = "deesser#0", id = "deesser", enabled = true}, {key = "equalizer#0", id = "equalizer", enabled = true}}
 	out, edited := edit_preset_json(transmute([]byte)fixture, .Output, effects, changed)
 	testing.expect(t, edited)
 	root, _ := json.parse(out, parse_integers = true, allocator = context.temp_allocator)
 	preset := root.(json.Object)["output"].(json.Object)
 	bass := preset["bass_enhancer#0"].(json.Object)
 	eq := preset["equalizer#0"].(json.Object)
+	deesser := preset["deesser#0"].(json.Object)
 	testing.expect_value(t, bass["harmonics"].(json.Float), 3.25) // added
 	testing.expect_value(t, bass["amount"].(json.Float), 6.0) // untouched
-	testing.expect_value(t, eq["num-bands"].(json.Integer), 16) // Int stays an integer
-	testing.expect_value(t, eq["split-channels"].(json.Boolean), true) // Bool as a boolean
+	testing.expect_value(t, deesser["laxity"].(json.Integer), 16) // Int stays an integer
+	testing.expect_value(t, bass["floor-active"].(json.Boolean), false) // Bool as a boolean
+	testing.expect_value(t, eq["num-bands"].(json.Integer), 32) // hidden settings are kept
 	_, has_gone := preset["gone#0"]
 	testing.expect(t, !has_gone) // settings of effects not in the list are ignored
 }
@@ -446,6 +450,16 @@ test_set_param :: proc(t: ^testing.T) {
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 0.0) // EasyEffects' default
 	update(&app, Undo_Editor{})
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 6.0)
+
+	// Cancel in the settings dialog takes back only what changed in it, even on a setting changed
+	// just before it opened (that drag must not merge with the one in the dialog).
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 20})
+	update(&app, Mark_Settings{})
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 25})
+	update(&app, Set_Param{"bass_enhancer#0", "harmonics", 3})
+	update(&app, Cancel_Settings{})
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 20.0)
+	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", harmonics), 8.5)
 	update(&app, Close_Editor{discard = true})
 }
 
@@ -513,6 +527,10 @@ test_tray_menu :: proc(t: ^testing.T) {
 	testing.expect(t, has_more && more.command.kind == .Show_Window) // capped at TRAY_MAX_PRESETS
 	_, has_last := find(items, "P14")
 	testing.expect(t, !has_last)
+	app.active[.Output] = "P12"
+	items = tray_menu(app, false)
+	late, has_late := find(items, "P12")
+	testing.expect(t, has_late && late.checked) // the active preset is listed even past the cap
 
 	login, _ := find(tray_menu(app, true), "Start at login")
 	testing.expect(t, login.checked && login.command == Tray_Command{kind = .Set_Autostart, on = false})
@@ -521,4 +539,34 @@ test_tray_menu :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(icon), 22 * 22 * 4)
 	testing.expect_value(t, icon[(20 * 22 + 4) * 4], ACCENT.a) // a bar pixel near the bottom, ARGB
 	testing.expect_value(t, icon[0], 0) // transparent corner
+}
+
+@(test)
+test_recover_listen_backups :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	root, err := os.make_directory_temp(base, "effects_arch_test_*", context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	defer os.remove_all(root)
+	presets := strings.concatenate({root, "/presets"}, context.temp_allocator)
+	backups := strings.concatenate({root, "/backups"}, context.temp_allocator)
+	bytes :: proc(s: string) -> []byte {return transmute([]byte)s}
+	read :: proc(dir, name: string) -> string {
+		data, _ := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+		return string(data)
+	}
+
+	// Listened and left: the preset was written, then its backup. The original comes back.
+	write_new_file(presets, "Heard", bytes("listened"))
+	write_new_file(backups, "Heard", bytes("original"))
+	// Changed after the listen (the preset is newer than its backup): left alone.
+	write_new_file(backups, "Changed", bytes("original"))
+	time.sleep(20 * time.Millisecond)
+	write_new_file(presets, "Changed", bytes("edited in EasyEffects"))
+
+	restored := recover_backups_in(backups, presets)
+	testing.expect_value(t, len(restored), 1)
+	testing.expect_value(t, read(presets, "Heard"), "original")
+	testing.expect_value(t, read(presets, "Changed"), "edited in EasyEffects")
+	left, _ := os.read_directory_by_path(backups, -1, context.temp_allocator)
+	testing.expect_value(t, len(left), 0) // every backup is used up
 }

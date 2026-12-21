@@ -51,6 +51,11 @@ def qml_units(src, eid):
             units.setdefault(prop.group(1), UNITS[unit.group(1)])
     return units
 
+# Settings that only make sense with others the editor can't show: the band count changes how many
+# bands play, and the bands themselves aren't editable here.
+EXCLUDE = {("equalizer", "num-bands"), ("midside_equalizer", "num-bands")}
+
+
 def main():
     src = sys.argv[1]
     ids = sys.argv[2].split(",")
@@ -76,6 +81,10 @@ def main():
             entries[e.get("name")] = (e.get("type"), get("min"), get("max"), get("default"))
         for key, prop in re.findall(r'UPDATE_PROPERTY\("([^"]+)",\s*(\w+)\)', load):
             if key == "bypass":
+                continue
+            if (eid, key) in EXCLUDE:
+                if eid not in hidden:
+                    hidden.append(eid)
                 continue
             name = prop[0].lower() + prop[1:]
             if name not in entries:

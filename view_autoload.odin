@@ -19,8 +19,8 @@ autoload_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	}
 	for rl.GetCharPressed() != 0 {}
 	if rl.IsKeyPressed(.ESCAPE) do append(out, Close_Autoload{})
-	// Output/Input as on the main screen: Ctrl+Tab or Left/Right. Tab moves between the rows and Back.
-	if (ctrl_down() && rl.IsKeyPressed(.TAB)) || rl.IsKeyPressed(.LEFT) || rl.IsKeyPressed(.RIGHT) {
+	// Output/Input as on the main screen: Ctrl+Tab. Tab moves between the rows and Back.
+	if ctrl_down() && rl.IsKeyPressed(.TAB) {
 		append(out, Switch_Kind{app.kind == .Output ? .Input : .Output})
 		return
 	}
@@ -148,7 +148,9 @@ draw_rule_rows :: proc(app: App, ui: ^Ui, fonts: Fonts, list: rl.Rectangle) {
 		missing := row.preset != "" && index_of(app.presets[app.kind], row.preset) < 0
 		if missing do label = fmt.tprintf(tr(.Preset_Missing), row.preset)
 		b := rl.Rectangle{r.x + r.width - 12 - btn_w, r.y + 8, btn_w, r.height - 16}
-		if button(fonts.small, b, fit(fonts.small, label, btn_w - 20), quiet = missing) do open_rule_picker(app, ui, i)
+		// A rule whose preset is gone needs attention: a red dot, not a greyed label.
+		if missing do rl.DrawCircleV({b.x - 12, b.y + b.height / 2}, 4, ERROR)
+		if button(fonts.small, b, fit(fonts.small, label, btn_w - 20)) do open_rule_picker(app, ui, i)
 	}
 }
 

@@ -223,6 +223,51 @@ trash_autoload_rule :: proc(kind: Kind, device, route: string) -> bool {
 }
 
 // When the preset file last changed, to notice edits made elsewhere while the editor is open.
+// "Apply and listen" writes the edit over the real preset. A copy of the original also goes to disk,
+// so a crash, kill or logout before Save or Cancel can't leave the preset changed for good.
+listen_backup_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
+	config := os.user_config_dir(context.temp_allocator) or_return
+	return strings.concatenate({config, "/effects_arch/listening/", KIND_NAME[kind]}, context.temp_allocator), nil
+}
+
+save_listen_backup :: proc(kind: Kind, name: string, data: []byte) -> os.Error {
+	dir := listen_backup_dir(kind) or_return
+	return write_new_file(dir, name, data, replace = true)
+}
+
+drop_listen_backup :: proc(kind: Kind, name: string) {
+	dir, err := listen_backup_dir(kind)
+	if err == nil do os.remove(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator))
+}
+
+// At startup: puts back presets left changed by a listen the app never finished. The backup is written
+// after each listen, so a preset newer than its backup was changed since (by EasyEffects, say) and is
+// left alone. Returns the presets put back (temp allocated).
+recover_listen_backups :: proc(kind: Kind) -> []string {
+	backups, err := listen_backup_dir(kind)
+	if err != nil do return nil
+	presets, perr := preset_dir(kind)
+	if perr != nil do return nil
+	return recover_backups_in(backups, presets)
+}
+
+recover_backups_in :: proc(backups, presets: string) -> []string {
+	restored := make([dynamic]string, context.temp_allocator)
+	entries, read_err := os.read_all_directory_by_path(backups, context.temp_allocator)
+	if read_err != nil do return nil
+	for entry in entries {
+		name := preset_name(entry.name) or_continue
+		data, rerr := os.read_entire_file(entry.fullpath, context.temp_allocator)
+		preset, serr := os.stat(strings.concatenate({presets, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+		if rerr == nil && (serr != nil || time.diff(preset.modification_time, entry.modification_time) >= 0) {
+			if write_new_file(presets, name, data, replace = true) != nil do continue // keep the backup for next time
+			append(&restored, name)
+		}
+		os.remove(entry.fullpath)
+	}
+	return restored[:]
+}
+
 preset_mtime :: proc(kind: Kind, name: string) -> (time.Time, bool) {
 	dir, err := preset_dir(kind)
 	if err != nil do return {}, false
