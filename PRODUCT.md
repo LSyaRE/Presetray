@@ -28,13 +28,15 @@ A small, focused manager just for presets. EasyEffects is still the audio engine
 
 - EasyEffects 8.x installed (seen: 8.3.3).
 - Presets are JSON files in `~/.local/share/easyeffects/output/` (output) and `~/.local/share/easyeffects/input/` (input/microphone). Per-device autoload rules live in `~/.local/share/easyeffects/autoload/{input,output}`.
-- Developer's real presets found: `Bass.json`, `Musica.json`, `Voz.json` (output).
+- Developer's real presets found: `Bass`, `Classical`, `Electronic`, `Flat`, `Jazz`, `Musica`, `Podcast`, `Pop`, `Rock`, `Voz` (output) and `Mic Clarity` (input).
+- EasyEffects quirks the app works around: `easyeffects -l` exits 0 even for an unknown preset name; any `easyeffects` command run while no instance is up starts a new one and doesn't return; `lastLoaded*Preset` in `~/.config/easyeffects/db/easyeffectsrc` isn't written when a preset loads, so `easyeffects -a` is the only reliable source for the active preset. `--gapplication-service` is deprecated in 8.x in favour of `--service-mode`.
 
 ## Capabilities and Constraints
 
 - Confirmed: create, edit and delete presets.
 - The app edits files that belong to EasyEffects: it must never corrupt or silently lose a user's preset.
-- Built: the preset list (output and input) with activation through `easyeffects -l <name>`; the active preset comes from `easyeffects -a <output|input>`. Activation requires EasyEffects to be running.
+- Built: one select per kind (output and input) with an Activate button, loading through `easyeffects -l <name>` on a background thread; the active preset comes from `easyeffects -a <output|input>`, polled every 2 s. When EasyEffects isn't running, the app says the active preset is unknown and offers Start EasyEffects (`easyeffects --service-mode --hide-window`). UI in English and Spanish, chosen in the app and saved to `~/.config/effects_arch/language`.
+- Not built yet: creating, editing and deleting presets.
 - Undecided: editing autoload rules.
 
 ## Evidence on Hand
