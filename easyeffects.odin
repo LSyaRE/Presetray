@@ -327,6 +327,23 @@ EQ_GAIN_MIN :: -36
 EQ_GAIN_MAX :: 36
 EQ_MAX_BANDS :: 32
 
+Eq_Band :: struct {
+	frequency, gain: f64,
+}
+
+// An equalizer's bands (frequency and gain, left channel) from a preset's values, with EasyEffects'
+// defaults for anything the file leaves out.
+eq_curve :: proc(values: map[string]f64, effect_key: string, allocator := context.allocator) -> []Eq_Band {
+	count := EQ_MAX_BANDS
+	if v, ok := values[fmt.tprintf("%s/num-bands", effect_key)]; ok do count = clamp(int(v), 1, EQ_MAX_BANDS)
+	bands := make([]Eq_Band, count, allocator)
+	for &b, n in bands {
+		b.frequency = values[fmt.tprintf("%s/band%d-frequency", effect_key, n)] or_else EQ_BAND_FREQUENCIES[n]
+		b.gain = values[fmt.tprintf("%s/band%d-gain", effect_key, n)] or_else 0
+	}
+	return bands
+}
+
 // The band number in an equalizer band key such as "band3-gain".
 eq_band :: proc(id, key: string) -> (n: int, ok: bool) {
 	if id != "equalizer" || !strings.has_prefix(key, "band") || !strings.has_suffix(key, "-gain") do return

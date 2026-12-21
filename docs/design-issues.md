@@ -137,6 +137,8 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 - [x] Equalizer bands can be edited: bars to drag in the settings dialog, plus one gain row per band with its frequency.
 - [x] Band editor, after review 7 (30/40): band rows come right under the chart; a click only picks a band and a drag moves its gain relative to where it was, on that band only (no more jumps to the pointer, no -20 dB pulled to -12); the chart is a Tab stop with Left/Right for the band and Up/Down for 0.5 dB; a dB scale, a readout ("Band 3 · 125 Hz · +9.0 dB") and amber arrows for bands past ±12 dB; with split channels the bands are read-only; keyboard steps are round (1 dB, not 0.7); help explains it; the status isn't drawn twice behind the dialog.
 
+- [x] After review 8 (31/40): the window opens at 760x600, so the equalizer gets its full chart and four rows; the main screen shows the selected preset's equalizer curve in what was empty space; the read-only chart (split channels) is dimmed, says "Read-only" and explains itself on click; the settings key hint is short enough to show; "Done" is "Keep" (kept in the editor, not saved); "Reload from disk" replaces the slangy label; Tab reaches the Most used chips (Left/Right, Enter) and the editor's Undo.
+
 ## Still open
 
 - A three-button conflict dialog (Back to editing / Reload / Save as a copy).

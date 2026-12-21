@@ -93,6 +93,8 @@ Name_Dialog :: enum {
 Preset_Effects :: struct {
 	list: []Effect,
 	ok:   bool, // false: the file couldn't be read or parsed
+	eq:   []Eq_Band, // owned; the first equalizer's bands, for the main screen's curve; nil without one
+	eq_on: bool, // that equalizer is switched on in the preset
 }
 
 // What the user asked for this frame. The view and the keyboard produce these; update applies them.
@@ -491,7 +493,17 @@ load_selected_effects :: proc(app: ^App) {
 	name := presets[app.selected]
 	if name in app.effects[app.kind] do return
 	list, ok := preset_effects(app.kind, name)
-	app.effects[app.kind][strings.clone(name)] = {list, ok}
+	entry := Preset_Effects{list = list, ok = ok}
+	// The first equalizer's curve, so a preset can be told by its sound's shape, not only its name.
+	for e in list do if e.id == "equalizer" {
+		if values, has := preset_param_values(app.kind, name); has {
+			entry.eq, entry.eq_on = eq_curve(values, e.key), e.enabled
+			for k in values do delete(k)
+			delete(values)
+		}
+		break
+	}
+	app.effects[app.kind][strings.clone(name)] = entry
 }
 
 // Frees the effects cache; it fills again on demand.
@@ -500,6 +512,7 @@ clear_effects :: proc(app: ^App) {
 		for name, e in app.effects[kind] {
 			delete(name)
 			effects_destroy(e.list)
+			delete(e.eq)
 		}
 		clear(&app.effects[kind])
 	}

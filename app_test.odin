@@ -592,6 +592,11 @@ test_eq_bands :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(editor_params(e, "equalizer#0")), len(effect_params("equalizer")) + 3)
 	testing.expect_value(t, len(editor_params(e, "equalizer#1")), len(effect_params("equalizer")) + EQ_MAX_BANDS) // EasyEffects' default count
 	testing.expect_value(t, eq_band_frequency(e, "equalizer#0", 0), 100.0)
+	curve := eq_curve(values, "equalizer#0", context.temp_allocator) // the main screen's curve
+	testing.expect_value(t, len(curve), 3)
+	testing.expect_value(t, curve[0], Eq_Band{100, 1.5})
+	testing.expect_value(t, curve[1].frequency, EQ_BAND_FREQUENCIES[1]) // not in the file: default
+	testing.expect_value(t, len(eq_curve(values, "equalizer#1", context.temp_allocator)), EQ_MAX_BANDS)
 	testing.expect_value(t, editor_params(e, "equalizer#0")[0].key, "band0-gain") // bands first, under the chart
 	// Split channels: no band rows, so one gain can't overwrite the right channel's curve.
 	values["equalizer#0/split-channels"] = 1

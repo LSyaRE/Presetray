@@ -19,7 +19,7 @@ main :: proc() {
 	flags: rl.ConfigFlags = {.WINDOW_RESIZABLE, .MSAA_4X_HINT, .VSYNC_HINT}
 	if hidden do flags += {.WINDOW_HIDDEN}
 	rl.SetConfigFlags(flags)
-	rl.InitWindow(760, 480, "effects_arch") // the main screen's content with room for the open list
+	rl.InitWindow(760, 600, "effects_arch") // room for the equalizer's full-size chart and a few of its rows
 	defer rl.CloseWindow()
 	rl.SetWindowMinSize(560, 400)
 	rl.SetTargetFPS(60)

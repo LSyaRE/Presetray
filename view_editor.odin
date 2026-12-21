@@ -72,17 +72,24 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	if len(effects) == 0 do ui.editor_in_list = false
 	ui.effect_focus = clamp(ui.effect_focus, 0, max(len(effects) - 1, 0))
 	key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
-	// Tab: name, effect list, Add effect, Cancel, Save, and round again (Shift+Tab goes back).
+	// Tab: name, effect list, Add effect, Undo, Cancel, Save, and round again (Shift+Tab goes back).
+	// The stops as editor_button values; -1 is the name and 0 the list.
+	STOPS :: [?]int{-1, 0, 1, 4, 2, 3}
 	if rl.IsMouseButtonPressed(.LEFT) do ui.editor_button = 0
 	if rl.IsKeyPressed(.TAB) {
-		at := ui.editor_button > 0 ? 1 + ui.editor_button : (ui.editor_in_list ? 1 : 0)
+		stops := STOPS
+		here := ui.editor_button > 0 ? ui.editor_button : (ui.editor_in_list ? 0 : -1)
+		at := 0
+		for s, i in stops do if s == here do at = i
 		back := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
 		for {
-			at = (at + (back ? 4 : 1)) % 5
-			if at != 1 || len(effects) > 0 do break
+			at = (at + (back ? len(stops) - 1 : 1)) % len(stops)
+			if stops[at] == 0 && len(effects) == 0 do continue
+			if stops[at] == 4 && len(app.editor.history) == 0 do continue
+			break
 		}
-		ui.editor_in_list = at == 1
-		ui.editor_button = max(at - 1, 0)
+		ui.editor_in_list = stops[at] == 0
+		ui.editor_button = max(stops[at], 0)
 	}
 	if ui.editor_button > 0 {
 		for rl.GetCharPressed() != 0 {}
@@ -93,6 +100,7 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 				ui.picker_scroll, ui.picker_focus = 0, 0
 			case 2: append(out, Close_Editor{})
 			case 3: if editor_name_problem(app) == nil do append(out, Save_Editor{})
+			case 4: append(out, Undo_Editor{})
 			}
 		}
 		return
@@ -164,7 +172,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	}
 	// Undo where a mouse user can see it, not only as Ctrl+Z.
 	undo_r := rl.Rectangle{add_r.x + add_r.width + 8, y, measure(fonts.small, tr(.Undo_Button)) + (wide ? 76 : 28), 36}
-	if button(fonts.small, undo_r, tr(.Undo_Button), enabled = len(e.history) > 0, shortcut = wide ? "Ctrl+Z" : "") do append(out, Undo_Editor{})
+	if button(fonts.small, undo_r, tr(.Undo_Button), enabled = len(e.history) > 0, shortcut = wide ? "Ctrl+Z" : "", focused = ui.editor_button == 4) do append(out, Undo_Editor{})
 	if button(fonts.body, cancel_r, tr(.Cancel), focused = ui.editor_button == 2) do append(out, Close_Editor{})
 	// Unsaved changes, and whether they are already playing (Apply and listen) and how to take them back.
 	if editor_dirty(e) || e.listened {
@@ -658,7 +666,9 @@ draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_k
 		bx := area.x + f32(n) * col
 		bh := half * f32(clamp(gain, -VIEW_DB, VIEW_DB) / VIEW_DB)
 		bar := rl.Rectangle{bx + col * 0.2, bh >= 0 ? mid - bh : mid, max(col * 0.6, 2), max(abs(bh), 2)}
-		rl.DrawRectangleRec(bar, n == shown ? TEXT : MUTED)
+		color := n == shown ? TEXT : MUTED
+		if !editable do color = LINE // read-only: dimmer, so it doesn't look like it takes a drag
+		rl.DrawRectangleRec(bar, color)
 		if abs(gain) > VIEW_DB {
 			// A small arrow at the edge: this band goes further than the view.
 			cx, tip := bar.x + bar.width / 2, gain > 0 ? area.y - 4 : area.y + area.height + 4
@@ -682,7 +692,12 @@ draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_k
 	}
 	text(fonts.small, middle, {area.x + (area.width - measure(fonts.small, middle)) / 2, ly}, middle_color)
 
-	if !editable do return
+	if !editable {
+		lock := tr(.Read_Only)
+		text(fonts.small, lock, {r.x + r.width - 8 - measure(fonts.small, lock), r.y + 4}, MUTED)
+		if rl.IsMouseButtonPressed(.LEFT) && rl.CheckCollisionPointRec(m, r) do append(out, Show_Note{tr(.Eq_Split_Note), false})
+		return
+	}
 	if rl.IsMouseButtonPressed(.LEFT) && rl.CheckCollisionPointRec(m, r) {
 		n := band_at(m.x, area.x, col, count)
 		ui.eq_drag_band, ui.eq_drag_y, ui.eq_drag_moved = n, m.y, false

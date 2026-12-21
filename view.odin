@@ -43,6 +43,7 @@ Ui :: struct {
 	autoload_scroll: f32, // the preset list
 	rules_scroll:  f32, // the autoload rows
 	focus:         Main_Focus, // the main screen's control the keyboard is on
+	chip_focus:    int, // with focus on .Chips: which Most used chip (Left/Right move it)
 	scroll_to_focus: bool, // the settings list should bring its focused row into view
 	eq_drag_band:  int, // the equalizer band a drag on the chart started on; -1 when none
 	eq_drag_y:     f32, // where that drag started
@@ -70,6 +71,7 @@ Main_Focus :: enum {
 	New,
 	Duplicate,
 	Delete,
+	Chips,
 	Autoload,
 	Effects,
 	Help,
@@ -77,7 +79,7 @@ Main_Focus :: enum {
 }
 
 // Tab follows the screen top to bottom, left to right.
-MAIN_TAB_ORDER := [?]Main_Focus{.Effects, .Kind, .Autoload, .Select, .Primary, .Edit, .New, .Duplicate, .Delete, .Help, .Language}
+MAIN_TAB_ORDER := [?]Main_Focus{.Effects, .Kind, .Autoload, .Select, .Primary, .Edit, .New, .Duplicate, .Delete, .Chips, .Help, .Language}
 
 // Whether the main screen's `f` should draw a focus ring this frame.
 has_focus :: proc(ui: Ui, f: Main_Focus) -> bool {
@@ -164,7 +166,12 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		count := len(MAIN_TAB_ORDER)
 		// The first Tab lands on the select, where Up/Down already act.
 		if !ui.keyboard_nav do at = (at + count - (shift ? -1 : 1)) % count
-		ui.focus = MAIN_TAB_ORDER[(at + (shift ? count - 1 : 1)) % count]
+		for {
+			at = (at + (shift ? count - 1 : 1)) % count
+			if MAIN_TAB_ORDER[at] != .Chips || len(app.most_used[app.kind]) > 0 do break
+		}
+		ui.focus = MAIN_TAB_ORDER[at]
+		ui.chip_focus = 0
 		ui.keyboard_nav = true
 		ui.open = false
 	}
@@ -183,6 +190,10 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		return
 	}
 
+	if ui.keyboard_nav && ui.focus == .Chips {
+		if rl.IsKeyPressed(.RIGHT) do ui.chip_focus = min(ui.chip_focus + 1, max(len(app.most_used[app.kind]) - 1, 0))
+		if rl.IsKeyPressed(.LEFT) do ui.chip_focus = max(ui.chip_focus - 1, 0)
+	}
 	press := rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || (rl.IsKeyPressed(.SPACE) && ui.focus != .Select)
 	n := len(app.presets[app.kind])
 	// Enter or Space on a focused button presses it.
@@ -197,6 +208,9 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		case .New:       append(out, Ask_Name{.New})
 		case .Duplicate: if n > 0 do append(out, Ask_Name{.Duplicate})
 		case .Delete:    if n > 0 do append(out, Ask_Delete{})
+		case .Chips:
+			names := app.most_used[app.kind]
+			if len(names) > 0 do append(out, Activate_Named{app.kind, names[clamp(ui.chip_focus, 0, len(names) - 1)]})
 		case .Autoload:  append(out, Open_Autoload{})
 		case .Effects:   if app.running && app.job == nil do append(out, Set_Effects{!app.effects_on})
 		case .Help:      ui.help_open, ui.help_scroll = true, 0
@@ -268,7 +282,9 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		y := draw_effects(app, fonts)
 		draw_side_buttons(app, ui^, fonts, out)
 		y = draw_active_line(app, fonts, y)
-		draw_most_used(app, ui^, fonts, out, y)
+		if len(app.most_used[app.kind]) > 0 do y += CHIP_H + 20
+		draw_most_used(app, ui^, fonts, out, y - CHIP_H - 20)
+		draw_preset_curve(app, fonts, y)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
 	// Language is set once and rarely touched again, and Help is there when needed: quiet footer buttons.
@@ -598,6 +614,36 @@ draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 // The selected preset's effects as a chain, in processing order: chips joined by arrows, wrapping
 // up to CHAIN_LINES lines, then "+N" for the rest. Returns the y below it.
 @(private = "file")
+// The selected preset's equalizer as bars around 0 dB (±12 in view), read-only: presets differ by how
+// they sound, and this shows it at a glance. Fills the room left above the footer; nothing without an
+// equalizer or without room.
+draw_preset_curve :: proc(app: App, fonts: Fonts, y: f32) {
+	VIEW_DB :: 12
+	presets := app.presets[app.kind]
+	if len(presets) == 0 do return
+	entry, has := app.effects[app.kind][presets[app.selected]]
+	if !has || len(entry.eq) == 0 do return
+	label_h := f32(fonts.small.baseSize) + 8
+	bottom := f32(rl.GetScreenHeight()) - FOOTER_H - 16 - f32(fonts.small.baseSize) - 4
+	height := min(bottom - y - label_h, 110)
+	if height < 48 do return
+	title := tr(.Equalizer_Curve) if entry.eq_on else tr(.Equalizer_Curve_Off)
+	text(fonts.small, title, {PAD, y}, MUTED)
+	r := rl.Rectangle{PAD, y + label_h, select_rect().width, height}
+	rl.DrawRectangleRounded(r, 6 / r.height, 6, FIELD)
+	mid, half := r.y + r.height / 2, r.height / 2 - 6
+	rl.DrawLineV({r.x + 6, mid}, {r.x + r.width - 6, mid}, LINE)
+	col := (r.width - 12) / f32(len(entry.eq))
+	color := entry.eq_on ? MUTED : LINE // a switched-off equalizer isn't heard: dimmer
+	for b, n in entry.eq {
+		bh := half * f32(clamp(b.gain, -VIEW_DB, VIEW_DB) / VIEW_DB)
+		rl.DrawRectangleRec({r.x + 6 + f32(n) * col + col * 0.2, bh >= 0 ? mid - bh : mid, max(col * 0.6, 2), max(abs(bh), 2)}, color)
+	}
+	low, high := format_frequency(entry.eq[0].frequency), format_frequency(entry.eq[len(entry.eq) - 1].frequency)
+	text(fonts.small, low, {r.x, r.y + r.height + 4}, MUTED)
+	text(fonts.small, high, {r.x + r.width - measure(fonts.small, high), r.y + r.height + 4}, MUTED)
+}
+
 draw_effects :: proc(app: App, fonts: Fonts) -> f32 {
 	y := f32(EFFECTS_Y)
 	x, right := f32(PAD), PAD + select_rect().width // the select's width, so the open dropdown covers it
@@ -669,6 +715,7 @@ draw_most_used :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions, y: f32) {
 			break
 		}
 		w, clicked := chip_button(fonts.small, label, {x, y}, current = name == app.active[app.kind], enabled = enabled)
+		if has_focus(ui, .Chips) && i == ui.chip_focus do focus_ring({x, y, w, CHIP_H})
 		if clicked {
 			append(out, Select{index_of(app.presets[app.kind], name)})
 			append(out, Activate{})
