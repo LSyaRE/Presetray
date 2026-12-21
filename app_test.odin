@@ -1,5 +1,7 @@
 package main
 
+import "core:os"
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -160,4 +162,54 @@ test_update_delete_guards :: proc(t: ^testing.T) {
 	testing.expect(t, app.confirm_delete)
 	update(&app, Cancel_Delete{})
 	testing.expect(t, !app.confirm_delete)
+}
+
+@(test)
+test_name_problem_and_unique_name :: proc(t: ^testing.T) {
+	existing := []string{"Bass", "Bass copy", "Rock"}
+	testing.expect_value(t, name_problem("Jazz", existing), nil)
+	testing.expect_value(t, name_problem("  Jazz  ", existing), nil) // trimmed
+	testing.expect_value(t, name_problem("   ", existing), Msg.Name_Empty)
+	testing.expect_value(t, name_problem("a/b", existing), Msg.Name_Invalid)
+	testing.expect_value(t, name_problem("bass", existing), Msg.Name_Taken) // ignoring case
+	testing.expect_value(t, unique_name("Rock copy", existing), "Rock copy")
+	testing.expect_value(t, unique_name("Bass copy", existing), "Bass copy 2")
+}
+
+@(test)
+test_text_field_editing :: proc(t: ^testing.T) {
+	f: Text_Field
+	field_set(&f, "Rck")
+	field_left(&f)
+	field_left(&f)
+	field_insert(&f, 'o')
+	testing.expect_value(t, field_text(&f), "Rock")
+	field_set(&f, "Año")
+	field_left(&f) // over "o"
+	field_backspace(&f) // removes the 2-byte "ñ" whole
+	testing.expect_value(t, field_text(&f), "Ao")
+	field_left(&f)
+	field_delete(&f)
+	testing.expect_value(t, field_text(&f), "o")
+	field_backspace(&f) // at the start: nothing
+	testing.expect_value(t, field_text(&f), "o")
+	big: Text_Field
+	for _ in 0 ..< 200 do field_insert(&big, 'x')
+	testing.expect_value(t, big.len, len(big.buf)) // stops when full
+}
+
+@(test)
+test_write_new_file :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	dir, err := os.make_directory_temp(base, "effects_arch_test_*", context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	defer os.remove_all(dir)
+
+	testing.expect_value(t, write_new_file(dir, "Test", transmute([]byte)string("first")), nil)
+	testing.expect_value(t, write_new_file(dir, "Test", transmute([]byte)string("second")), os.Error(.Exist)) // never overwrites
+	testing.expect_value(t, write_new_file(dir, "../Test", transmute([]byte)string("x")), os.Error(.Invalid_Path))
+	data, _ := os.read_entire_file(strings.concatenate({dir, "/Test.json"}, context.temp_allocator), context.temp_allocator)
+	testing.expect_value(t, string(data), "first")
+	infos, _ := os.read_directory_by_path(dir, -1, context.temp_allocator)
+	testing.expect_value(t, len(infos), 1) // no temporary file left behind
 }

@@ -40,3 +40,21 @@ the editor, 06, or in EasyEffects).
 
 A new or duplicated preset appears in the list, EasyEffects can load it (`easyeffects -l`), and the
 original is byte-for-byte unchanged.
+
+## Status
+
+Built on 2026-12-21: `write_new_preset`/`write_new_file` (temporary file + rename, refuses to
+overwrite), `new_preset` and `duplicate_preset` in `easyeffects.odin`; `Ask_Name`/`Cancel_Name`/
+`Create_Preset`, `name_problem` and `unique_name` in `app.odin`; "New preset..." and "Duplicate..."
+above "Delete..." under Activate (and "New preset..." on the empty screen), and a name dialog sharing
+`dialog_box`/`dialog_buttons` with the delete dialog in `view.odin`; `Text_Field` with UTF-8 aware
+editing (typing, Backspace, Delete, Left/Right, Home/End) in `ui.odin`. Enter creates, Esc cancels.
+
+Differences from the plan: names are compared ignoring case, so "bass" can't sit next to "Bass"; fonts
+aren't reloaded after creating (the name was typed with glyphs the font already shows, apart from
+characters outside Latin-1, which still need a restart: the existing `shortcut:` in `load_fonts`).
+
+Checked with test presets: an empty preset and a copy of Flat were created and selected, the copy is
+byte-for-byte identical, a name taken ignoring case is refused, no temporary file is left, and
+EasyEffects loaded the empty preset (the active preset was restored afterwards and the test presets
+moved to the trash). Checked in the app on 2026-12-21.

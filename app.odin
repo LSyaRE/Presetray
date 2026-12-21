@@ -33,6 +33,13 @@ App :: struct {
 	activated_at: f64, // when the last load succeeded, to highlight the result
 	effects:      [Kind]map[string]Preset_Effects, // read on demand from the preset files; cleared on Refresh
 	confirm_delete: bool, // the "Delete preset?" dialog is open for the selected preset
+	name_dialog:    Name_Dialog, // the dialog asking a new preset's name
+}
+
+Name_Dialog :: enum {
+	None,
+	New, // an empty preset
+	Duplicate, // a copy of the selected preset
 }
 
 Preset_Effects :: struct {
@@ -52,6 +59,9 @@ Action :: union {
 	Ask_Delete,
 	Cancel_Delete,
 	Confirm_Delete,
+	Ask_Name,
+	Cancel_Name,
+	Create_Preset,
 }
 
 Switch_Kind :: struct {
@@ -70,6 +80,13 @@ Set_Effects :: struct {
 Ask_Delete :: struct {} // open the confirmation for the selected preset
 Cancel_Delete :: struct {}
 Confirm_Delete :: struct {} // move the selected preset to the trash
+Ask_Name :: struct {
+	dialog: Name_Dialog, // New or Duplicate
+}
+Cancel_Name :: struct {}
+Create_Preset :: struct {
+	name: string, // as typed; trimmed and checked here
+}
 
 app_init :: proc(app: ^App, poller: ^Poller) {
 	app.poller, app.activated_at = poller, -100
@@ -124,6 +141,26 @@ update :: proc(app: ^App, action: Action) {
 		}
 		set_status(app, false, tr(.Deleted), name) // before the reload frees name
 		reload_presets(app) // the selection stays at the same index: the next preset
+	case Ask_Name:
+		if a.dialog == .Duplicate && len(app.presets[app.kind]) == 0 do return
+		app.name_dialog = a.dialog
+	case Cancel_Name:
+		app.name_dialog = .None
+	case Create_Preset:
+		if app.name_dialog == .None do return
+		name := strings.trim_space(a.name)
+		if name_problem(name, app.presets[app.kind]) != nil do return
+		err: os.Error
+		if app.name_dialog == .New do err = new_preset(app.kind, name)
+		else do err = duplicate_preset(app.kind, app.presets[app.kind][app.selected], name)
+		app.name_dialog = .None
+		if err != nil {
+			set_status(app, true, tr(.Create_Failed), name, err)
+			return
+		}
+		set_status(app, false, tr(.Created), name)
+		reload_presets(app)
+		if i := index_of(app.presets[app.kind], name); i >= 0 do app.selected = i
 	case Start:
 		if app.running || app.starting do return
 		p, err := start_easyeffects()
@@ -255,6 +292,26 @@ next_match :: proc(list: []string, from: int, c: rune) -> int {
 		if unicode.to_lower(first) == target do return i
 	}
 	return -1
+}
+
+// Why a new preset can't be called `name`, or nil. Compared ignoring case, so "bass" and "Bass" can't
+// sit side by side and be confused.
+name_problem :: proc(typed: string, existing: []string) -> Maybe(Msg) {
+	name := strings.trim_space(typed)
+	if name == "" do return .Name_Empty
+	if !valid_preset_name(name) do return .Name_Invalid
+	for p in existing do if strings.equal_fold(p, name) do return .Name_Taken
+	return nil
+}
+
+// base, or "base 2", "base 3"... whichever is free (temp allocated).
+unique_name :: proc(base: string, existing: []string) -> string {
+	if name_problem(base, existing) == nil do return base
+	for n in 2 ..< 1000 {
+		s := fmt.tprintf("%s %d", base, n)
+		if name_problem(s, existing) == nil do return s
+	}
+	return base
 }
 
 index_of :: proc(list: []string, s: string) -> int {

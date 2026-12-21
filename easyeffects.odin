@@ -1,6 +1,7 @@
 package main
 
 import "core:encoding/json"
+import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -47,6 +48,45 @@ preset_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
 // A preset name that stays inside its folder: not empty, no "/", not starting with ".".
 valid_preset_name :: proc(name: string) -> bool {
 	return name != "" && !strings.contains(name, "/") && !strings.has_prefix(name, ".")
+}
+
+// Writes a new preset file atomically: a temporary file in the same folder, then a rename, so
+// EasyEffects never sees half a file. Refuses to replace an existing preset.
+write_new_preset :: proc(kind: Kind, name: string, data: []byte) -> os.Error {
+	dir := preset_dir(kind) or_return
+	return write_new_file(dir, name, data)
+}
+
+// write_new_preset for any folder, so tests can use a temporary one.
+write_new_file :: proc(dir, name: string, data: []byte) -> os.Error {
+	if !valid_preset_name(name) do return .Invalid_Path
+	if err := os.make_directory_all(dir); err != nil && err != .Exist do return err
+	path := strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator)
+	// shortcut: exists-then-rename has a tiny window where a file made in between is replaced; fine for a single user.
+	if os.exists(path) do return .Exist
+	tmp := strings.concatenate({dir, "/.", name, ".json.tmp"}, context.temp_allocator) // not listed: no .json suffix
+	if err := os.write_entire_file(tmp, data); err != nil {
+		os.remove(tmp)
+		return err
+	}
+	if err := os.rename(tmp, path); err != nil {
+		os.remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// An empty preset: no effects. EasyEffects fills in its defaults when effects are added.
+new_preset :: proc(kind: Kind, name: string) -> os.Error {
+	data := fmt.tprintf(`{{"%s": {{"blocklist": [], "plugins_order": []}}}}`, KIND_NAME[kind])
+	return write_new_preset(kind, name, transmute([]byte)data)
+}
+
+// A byte-for-byte copy under a new name (a preset file doesn't contain its own name).
+duplicate_preset :: proc(kind: Kind, from, to: string) -> os.Error {
+	dir := preset_dir(kind) or_return
+	data := os.read_entire_file(strings.concatenate({dir, "/", from, ".json"}, context.temp_allocator), context.temp_allocator) or_return
+	return write_new_preset(kind, to, data)
 }
 
 // Moves a preset file to the desktop trash (freedesktop spec, via GLib's `gio trash`), so the file

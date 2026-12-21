@@ -117,6 +117,87 @@ text_wrapped :: proc(font: rl.Font, s: string, pos: rl.Vector2, width: f32, colo
 	return y - pos.y
 }
 
+// One line of editable text. The caret is a byte offset, always on a rune boundary.
+Text_Field :: struct {
+	buf:   [128]u8,
+	len:   int,
+	caret: int,
+}
+
+field_text :: proc(f: ^Text_Field) -> string {
+	return string(f.buf[:f.len])
+}
+
+field_set :: proc(f: ^Text_Field, s: string) {
+	f.len, f.caret = 0, 0
+	for r in s do field_insert(f, r)
+}
+
+field_insert :: proc(f: ^Text_Field, r: rune) {
+	bytes, size := utf8.encode_rune(r)
+	if f.len + size > len(f.buf) do return
+	copy(f.buf[f.caret + size:f.len + size], f.buf[f.caret:f.len])
+	copy(f.buf[f.caret:], bytes[:size])
+	f.len += size
+	f.caret += size
+}
+
+field_backspace :: proc(f: ^Text_Field) {
+	if f.caret == 0 do return
+	_, size := utf8.decode_last_rune(f.buf[:f.caret])
+	copy(f.buf[f.caret - size:], f.buf[f.caret:f.len])
+	f.caret -= size
+	f.len -= size
+}
+
+field_delete :: proc(f: ^Text_Field) {
+	if f.caret == f.len do return
+	_, size := utf8.decode_rune(f.buf[f.caret:f.len])
+	copy(f.buf[f.caret:], f.buf[f.caret + size:f.len])
+	f.len -= size
+}
+
+field_left :: proc(f: ^Text_Field) {
+	if f.caret == 0 do return
+	_, size := utf8.decode_last_rune(f.buf[:f.caret])
+	f.caret -= size
+}
+
+field_right :: proc(f: ^Text_Field) {
+	if f.caret == f.len do return
+	_, size := utf8.decode_rune(f.buf[f.caret:f.len])
+	f.caret += size
+}
+
+// Typed characters, Backspace/Delete, Left/Right, Home/End, with key repeat.
+field_input :: proc(f: ^Text_Field) {
+	for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() do field_insert(f, c)
+	key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
+	if key(.BACKSPACE) do field_backspace(f)
+	if key(.DELETE) do field_delete(f)
+	if key(.LEFT) do field_left(f)
+	if key(.RIGHT) do field_right(f)
+	if rl.IsKeyPressed(.HOME) do f.caret = 0
+	if rl.IsKeyPressed(.END) do f.caret = f.len
+}
+
+// Draws the field as focused (it's the only one on screen), scrolled so the caret stays visible.
+// shortcut: no mouse caret placement or selection; add them when a screen has several fields (06).
+text_field :: proc(font: rl.Font, r: rl.Rectangle, f: ^Text_Field, placeholder: string) {
+	rl.DrawRectangleRounded(r, 8 / r.height, 6, BG)
+	rl.DrawRectangleRoundedLinesEx(r, 8 / r.height, 6, 1, ACCENT)
+	s := field_text(f)
+	y := r.y + (r.height - f32(font.baseSize)) / 2
+	inner := r.width - 24
+	caret_x := measure(font, s[:f.caret])
+	offset := max(caret_x - inner, 0)
+	rl.BeginScissorMode(i32(r.x + 10), i32(r.y), i32(inner + 4), i32(r.height))
+	if f.len == 0 do text(font, placeholder, {r.x + 12, y}, MUTED)
+	else do text(font, s, {r.x + 12 - offset, y}, TEXT)
+	if int(rl.GetTime() * 2) % 2 == 0 do rl.DrawRectangleRec({r.x + 12 + caret_x - offset, y, 2, f32(font.baseSize)}, TEXT)
+	rl.EndScissorMode()
+}
+
 TOGGLE_W :: 36
 CHIP_H   :: 24
 

@@ -19,11 +19,37 @@ Ui :: struct {
 	scroll:        f32,
 	kind:          Kind, // to notice a tab switch
 	last_selected: int, // to notice a selection change
+	name:          Text_Field, // the name dialog's field
+	name_dialog:   Name_Dialog, // to notice the dialog opening and fill the field
 }
+
+SIDE_H   :: CHIP_H + 4 // the small buttons under Activate
+SIDE_GAP :: 6
 
 Actions :: [dynamic]Action
 
 read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	// Fill the field when the name dialog opens, before this frame's typing reaches it.
+	if app.name_dialog != ui.name_dialog {
+		ui.name_dialog = app.name_dialog
+		presets := app.presets[app.kind]
+		switch app.name_dialog {
+		case .None:
+		case .New:
+			field_set(&ui.name, "")
+		case .Duplicate:
+			field_set(&ui.name, unique_name(fmt.tprintf("%s%s", presets[app.selected], tr(.Copy_Suffix)), presets))
+		}
+	}
+	if app.name_dialog != .None {
+		if rl.IsKeyPressed(.ESCAPE) do append(out, Cancel_Name{})
+		field_input(&ui.name)
+		// Enter creates: unlike deleting, nothing is lost if it's pressed by mistake.
+		if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) {
+			if name_problem(field_text(&ui.name), app.presets[app.kind]) == nil do append(out, Create_Preset{field_text(&ui.name)})
+		}
+		return
+	}
 	// The dialog takes the keyboard. Enter doesn't confirm: a stray Enter must not delete.
 	if app.confirm_delete {
 		if rl.IsKeyPressed(.ESCAPE) do append(out, Cancel_Delete{})
@@ -60,42 +86,101 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		scroll_into_view(app, ui)
 	}
 
-	if app.confirm_delete do ui.open = false
-	input_blocked = app.confirm_delete
+	modal := app.confirm_delete || app.name_dialog != .None
+	if modal do ui.open = false
+	input_blocked = modal
 	draw_header(app, fonts, out)
 	if len(app.presets[app.kind]) == 0 {
 		ui.open = false
 		text(fonts.body, fmt.tprintf(tr(.No_Presets), tr(KIND_LOWER_MSG[app.kind])), {PAD, LIST_Y + 24}, TEXT)
 		text(fonts.small, tr(.No_Presets_Hint), {PAD, LIST_Y + 52}, MUTED)
+		if button(fonts.small, {PAD, LIST_Y + 84, PRIMARY_W, SIDE_H}, tr(.New_Button)) do append(out, Ask_Name{.New})
 	} else {
 		draw_select(app, ui, fonts)
 		draw_primary(app, ui^, fonts, out)
 		draw_effects(app, fonts)
-		draw_delete_button(app, ui^, fonts, out)
+		draw_side_buttons(app, ui^, fonts, out)
 		draw_active_line(app, fonts)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
 	draw_footer(app, fonts)
 	input_blocked = false
 	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
+	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
 }
 
-// Under Activate, quieter than it: deleting is rare and shouldn't compete with activating.
+// New, Duplicate and Delete under Activate, quieter than it: they're occasional and shouldn't
+// compete with activating. Delete last, away from the button above.
 @(private = "file")
-draw_delete_button :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
-	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, EFFECTS_Y - 2, PRIMARY_W, CHIP_H + 4}
+draw_side_buttons :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
+	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, EFFECTS_Y - 2, PRIMARY_W, SIDE_H}
+	if button(fonts.small, r, tr(.New_Button), enabled = !ui.open) do append(out, Ask_Name{.New})
+	r.y += SIDE_H + SIDE_GAP
+	if button(fonts.small, r, tr(.Duplicate_Button), enabled = !ui.open) do append(out, Ask_Name{.Duplicate})
+	r.y += SIDE_H + SIDE_GAP
 	if button(fonts.small, r, tr(.Delete_Button), enabled = !ui.open) do append(out, Ask_Delete{})
+}
+
+// Dims the screen and draws an empty dialog box of the given content height, centred; returns the box.
+@(private = "file")
+dialog_box :: proc(content_h: f32) -> rl.Rectangle {
+	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	rl.DrawRectangleRec({0, 0, w, h}, rl.Color{0, 0, 0, 160})
+	box_w := min(460, w - 2 * PAD)
+	box_h := 24 + content_h + 20 + 36 + 24 // padding, content, gap, buttons, padding
+	box := rl.Rectangle{(w - box_w) / 2, (h - box_h) / 2, box_w, box_h}
+	rl.DrawRectangleRounded(box, 8 / box_h, 6, FIELD)
+	rl.DrawRectangleRoundedLinesEx(box, 8 / box_h, 6, 1, LINE)
+	return box
+}
+
+// The two buttons at a dialog's bottom right: Cancel and the action.
+@(private = "file")
+dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false) -> (cancel, ok: bool) {
+	bw := max(150, measure(fonts.body, action) + 40)
+	ok_r := rl.Rectangle{box.x + box.width - 24 - bw, box.y + box.height - 24 - 36, bw, 36}
+	cancel_r := rl.Rectangle{ok_r.x - 8 - 110, ok_r.y, 110, 36}
+	cancel = button(fonts.body, cancel_r, tr(.Cancel))
+	ok = button(fonts.body, ok_r, action, enabled = enabled, primary = !danger, danger = danger)
+	return
+}
+
+// "New preset" or "Duplicate "X"": a name field, the reason a name can't be used, Cancel / Create.
+@(private = "file")
+draw_name_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	presets := app.presets[app.kind]
+	inner := min(460, f32(rl.GetScreenWidth()) - 2 * PAD) - 48
+	title := tr(.New_Title)
+	hint := tr(.New_Hint)
+	if app.name_dialog == .Duplicate {
+		title = fmt.tprintf(tr(.Duplicate_Title), presets[app.selected])
+		hint = tr(.Duplicate_Hint)
+	}
+	title = fit(fonts.body, title, inner)
+	hint_h := text_wrapped(fonts.small, hint, {}, inner, MUTED, draw = false)
+	line := f32(fonts.small.baseSize) * 1.4
+	box := dialog_box(f32(fonts.body.baseSize) + 14 + hint_h + 12 + 40 + 8 + line)
+
+	x, y := box.x + 24, box.y + 24
+	text(fonts.body, title, {x, y}, TEXT)
+	y += f32(fonts.body.baseSize) + 14
+	y += text_wrapped(fonts.small, hint, {x, y}, inner, MUTED) + 12
+	text_field(fonts.body, {x, y, inner, 40}, &ui.name, tr(.Name_Placeholder))
+	y += 40 + 8
+	problem, has_problem := name_problem(field_text(&ui.name), presets).?
+	// An empty field just disables Create; saying so in red before typing would scold.
+	if has_problem && problem != .Name_Empty do text(fonts.small, fit(fonts.small, tr(problem), inner), {x, y}, ERROR)
+
+	cancel, ok := dialog_buttons(box, fonts, tr(.Create), enabled = !has_problem)
+	if cancel do append(out, Cancel_Name{})
+	if ok do append(out, Create_Preset{field_text(&ui.name)})
 }
 
 // "Delete "X"?" over a dimmed screen. Moves the file to the trash, so it can be restored.
 @(private = "file")
 draw_delete_dialog :: proc(app: App, fonts: Fonts, out: ^Actions) {
-	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	rl.DrawRectangleRec({0, 0, w, h}, rl.Color{0, 0, 0, 160})
-
 	name := app.presets[app.kind][app.selected]
-	box_w := min(460, w - 2 * PAD)
-	inner := box_w - 48
+	inner := min(460, f32(rl.GetScreenWidth()) - 2 * PAD) - 48
 	// Height first, so the box can be centred: title, body, optional warning, buttons.
 	body := tr(.Delete_Body)
 	warn := name == app.active[app.kind]
@@ -105,11 +190,7 @@ draw_delete_dialog :: proc(app: App, fonts: Fonts, out: ^Actions) {
 	title := fit(fonts.body, fmt.tprintf(tr(.Delete_Title), name), inner)
 	content_h := f32(fonts.body.baseSize) + 14 + measure_h(fonts.small, body, inner)
 	if warn do content_h += 8 + measure_h(fonts.small, tr(.Delete_Active_Warning), inner)
-	box_h := 24 + content_h + 20 + 36 + 24
-	box := rl.Rectangle{(w - box_w) / 2, (h - box_h) / 2, box_w, box_h}
-
-	rl.DrawRectangleRounded(box, 8 / box_h, 6, FIELD)
-	rl.DrawRectangleRoundedLinesEx(box, 8 / box_h, 6, 1, LINE)
+	box := dialog_box(content_h)
 	x, y := box.x + 24, box.y + 24
 	text(fonts.body, title, {x, y}, TEXT)
 	y += f32(fonts.body.baseSize) + 14
@@ -119,11 +200,9 @@ draw_delete_dialog :: proc(app: App, fonts: Fonts, out: ^Actions) {
 		text_wrapped(fonts.small, tr(.Delete_Active_Warning), {x, y}, inner, ERROR)
 	}
 
-	bw := f32(150)
-	trash := rl.Rectangle{box.x + box_w - 24 - bw, box.y + box_h - 24 - 36, bw, 36}
-	cancel := rl.Rectangle{trash.x - 8 - 110, trash.y, 110, 36}
-	if button(fonts.body, cancel, tr(.Cancel)) do append(out, Cancel_Delete{})
-	if button(fonts.body, trash, tr(.Move_To_Trash), danger = true) do append(out, Confirm_Delete{})
+	cancel, ok := dialog_buttons(box, fonts, tr(.Move_To_Trash), danger = true)
+	if cancel do append(out, Cancel_Delete{})
+	if ok do append(out, Confirm_Delete{})
 }
 
 // Title, engine indicator, Output/Input switch, language and Refresh.
