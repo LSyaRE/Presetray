@@ -302,3 +302,38 @@ test_editor_actions :: proc(t: ^testing.T) {
 	update(&app, Close_Editor{}) // nothing changed: closes at once
 	testing.expect(t, app.screen == .Main)
 }
+
+@(test)
+test_add_remove_effects :: proc(t: ^testing.T) {
+	fixture := `{"output": {"plugins_order": ["bass_enhancer#0", "limiter#0"],
+		"bass_enhancer#0": {"bypass": false, "amount": 6.0}, "limiter#0": {"bypass": false}}}`
+	// limiter removed, compressor added switched on
+	effects := []Effect{{key = "bass_enhancer#0", enabled = true}, {key = "compressor#0", enabled = true}}
+	out, ok := edit_preset_json(transmute([]byte)fixture, .Output, effects)
+	testing.expect(t, ok)
+	root, _ := json.parse(out, parse_integers = true, allocator = context.temp_allocator)
+	preset := root.(json.Object)["output"].(json.Object)
+	_, has_limiter := preset["limiter#0"]
+	testing.expect(t, !has_limiter) // removed effect loses its settings
+	comp := preset["compressor#0"].(json.Object)
+	testing.expect_value(t, len(comp), 1)
+	testing.expect_value(t, comp["bypass"].(json.Boolean), false) // EasyEffects fills the rest with defaults
+	testing.expect_value(t, preset["bass_enhancer#0"].(json.Object)["amount"].(json.Float), 6.0)
+
+	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
+	original := make([]Effect, 1)
+	original[0] = {key = strings.clone("compressor#0"), enabled = true}
+	app.screen = .Editor
+	app.editor = {name = strings.clone("X"), new_name = strings.clone("X"), original = original}
+	testing.expect_value(t, new_effect_key(app.editor, "compressor"), "compressor#1") // #0 was removed: not reused
+	update(&app, Add_Effect{"limiter"})
+	update(&app, Add_Effect{"limiter"})
+	testing.expect_value(t, app.editor.effects[1].key, "limiter#1")
+	testing.expect_value(t, app.editor.effects[1].id, "limiter")
+	testing.expect(t, editor_dirty(app.editor))
+	update(&app, Remove_Effect{0})
+	update(&app, Remove_Effect{5}) // out of range: ignored
+	testing.expect_value(t, len(app.editor.effects), 1)
+	update(&app, Close_Editor{discard = true})
+}

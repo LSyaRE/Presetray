@@ -133,22 +133,41 @@ preset_mtime :: proc(kind: Kind, name: string) -> (time.Time, bool) {
 	return info.modification_time, true
 }
 
-// A preset file with a new effect order and on/off states (temp allocated). Every other key and value
-// is kept, number types included; only the order of keys changes (they come out sorted), which
-// EasyEffects doesn't mind.
+// Effects EasyEffects 8.3 can load from a preset, by JSON id. Checked against the strings in its
+// binary; output_level and spectrum are internal and can't be added.
+EFFECT_IDS := [?]string {
+	"autogain", "autotune", "bass_enhancer", "bass_loudness", "compressor", "convolver", "crossfeed",
+	"crosstalk_canceller", "crusher", "crystalizer", "deepfilternet", "deesser", "delay", "echo_canceller",
+	"equalizer", "exciter", "expander", "filter", "gate", "harmonizer", "level_meter", "limiter", "loudness",
+	"maximizer", "midside_equalizer", "multiband_compressor", "multiband_gate", "pitch", "reverb",
+	"rnnoise", "speex", "stereo_tools", "voice_suppressor",
+}
+
+// A preset file with a new effect list, order and on/off states (temp allocated). Every other key and
+// value is kept, number types included; only the order of keys changes (they come out sorted), which
+// EasyEffects doesn't mind. Removed effects lose their settings object; added ones get only
+// {"bypass": ...}, and EasyEffects fills every other setting with its default when it loads them.
 edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect) -> (out: []byte, ok: bool) {
 	context.allocator = context.temp_allocator
 	root, err := json.parse(data, parse_integers = true)
 	if err != nil do return nil, false
 	top := root.(json.Object) or_return
 	preset := top[KIND_NAME[kind]].(json.Object) or_return
+	if old, has_order := preset["plugins_order"].(json.Array); has_order {
+		for entry in old {
+			key := entry.(json.String) or_continue
+			kept := false
+			for e in effects do if e.key == key do kept = true
+			if !kept do delete_key(&preset, key)
+		}
+	}
 	order := make(json.Array, 0, len(effects))
 	for e in effects {
 		append(&order, json.String(e.key))
-		if settings, is_obj := preset[e.key].(json.Object); is_obj {
-			settings["bypass"] = json.Boolean(!e.enabled)
-			preset[e.key] = settings // maps can move when they grow: store the copy back
-		}
+		settings, is_obj := preset[e.key].(json.Object)
+		if !is_obj do settings = make(json.Object) // EasyEffects stops loading at an effect without one
+		settings["bypass"] = json.Boolean(!e.enabled)
+		preset[e.key] = settings // maps can move when they grow: store the copy back
 	}
 	preset["plugins_order"] = order
 	top[KIND_NAME[kind]] = preset

@@ -88,6 +88,8 @@ Action :: union {
 	Set_Editor_Name,
 	Toggle_Effect,
 	Move_Effect,
+	Add_Effect,
+	Remove_Effect,
 	Save_Editor,
 	Close_Editor,
 	Cancel_Discard,
@@ -125,6 +127,12 @@ Toggle_Effect :: struct {
 }
 Move_Effect :: struct {
 	index, by: int, // by -1: earlier in the chain, +1: later
+}
+Add_Effect :: struct {
+	id: string, // one of EFFECT_IDS; added last, switched on
+}
+Remove_Effect :: struct {
+	index: int,
 }
 Save_Editor :: struct {}
 Close_Editor :: struct {
@@ -233,6 +241,15 @@ update :: proc(app: ^App, action: Action) {
 		to := a.index + a.by
 		if app.screen != .Editor || a.index < 0 || a.index >= len(effects) || to < 0 || to >= len(effects) do return
 		effects[a.index], effects[to] = effects[to], effects[a.index]
+	case Add_Effect:
+		if app.screen != .Editor do return
+		key := strings.clone(new_effect_key(app.editor, a.id))
+		id, _, _ := strings.partition(key, "#")
+		append(&app.editor.effects, Effect{key, id, true})
+	case Remove_Effect:
+		if app.screen != .Editor || a.index < 0 || a.index >= len(app.editor.effects) do return
+		delete(app.editor.effects[a.index].key)
+		ordered_remove(&app.editor.effects, a.index)
 	case Save_Editor:
 		if app.screen != .Editor do return
 		save_editor(app)
@@ -387,6 +404,18 @@ editor_name_problem :: proc(app: App) -> Maybe(Msg) {
 	name := strings.trim_space(app.editor.new_name)
 	if name == app.editor.name do return nil
 	return name_problem(name, app.presets[app.editor.kind])
+}
+
+// "compressor#N" with the lowest N used neither now nor when the preset was opened, so a re-added
+// effect starts from defaults instead of picking up the settings of the one removed (temp allocated).
+new_effect_key :: proc(e: Editor, id: string) -> string {
+	for n := 0; ; n += 1 {
+		key := fmt.tprintf("%s#%d", id, n)
+		used := false
+		for effect in e.effects do if effect.key == key do used = true
+		for effect in e.original do if effect.key == key do used = true
+		if !used do return key
+	}
 }
 
 editor_dirty :: proc(e: Editor) -> bool {

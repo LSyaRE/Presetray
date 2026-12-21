@@ -79,3 +79,22 @@ Checked against the real EasyEffects with a copy of Bass: a save after the file 
 refused; toggling, reordering and renaming saved, the old file went to the trash, everything else in
 the JSON is identical, and EasyEffects loaded the result (the active preset was restored and the test
 preset trashed). Checked in the app on 2026-12-21.
+
+Step 2 built on 2026-12-21:
+
+- What EasyEffects does on load (read in its source, `presets_macros.hpp` and `presets_manager.cpp`):
+  each setting is read with `value(key, default)`, so an effect object holding only `"bypass"` loads
+  with defaults for everything else (enum-like settings such as a compressor's `mode` keep their
+  current value instead). An entry in `plugins_order` without a settings object makes the load stop
+  with an error, so the editor always writes one.
+- `EFFECT_IDS` in `easyeffects.odin`: the 33 effects EasyEffects 8.3.3 can load (checked against the
+  strings in its binary; `multiband_limiter` is newer, `output_level` and `spectrum` are internal).
+  `edit_preset_json` removes the settings of removed effects and writes `{"bypass": ...}` for added ones.
+- `Add_Effect{id}` / `Remove_Effect{index}`; `new_effect_key` picks the lowest free instance number not
+  used when the preset was opened either, so a re-added effect starts from defaults.
+- Editor: "+ Add effect" opens a list of every effect sorted by its name in the current language; each
+  row has an x button to remove it.
+
+Checked against the real EasyEffects with a copy of Bass: the limiter's settings went away with it, the
+compressor was written as `{"bypass": false}`, and EasyEffects loaded the preset. Checked in the app
+on 2026-12-21.

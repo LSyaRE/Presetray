@@ -26,6 +26,8 @@ Ui :: struct {
 	screen:        Screen, // to notice the editor opening and fill its name field
 	editor_name:   Text_Field,
 	editor_scroll: f32,
+	picker_open:   bool, // the editor's "Add effect" list
+	picker_scroll: f32,
 }
 
 SIDE_H   :: CHIP_H + 4 // the small buttons under Activate

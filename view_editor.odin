@@ -17,6 +17,11 @@ editor_list_rect :: proc() -> rl.Rectangle {
 }
 
 editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	if ui.picker_open {
+		if rl.IsKeyPressed(.ESCAPE) do ui.picker_open = false
+		for rl.GetCharPressed() != 0 {}
+		return
+	}
 	if app.editor.confirm_discard {
 		if rl.IsKeyPressed(.ESCAPE) do append(out, Cancel_Discard{})
 		for rl.GetCharPressed() != 0 {}
@@ -32,7 +37,7 @@ editor_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	e := app.editor
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	input_blocked = e.confirm_discard
+	input_blocked = e.confirm_discard || ui.picker_open
 
 	text(fonts.title, tr(.Editor_Title), {PAD, PAD}, TEXT)
 	kind := tr(KIND_MSG[e.kind])
@@ -50,11 +55,17 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	y := h - FOOTER_H - 16 - 36
 	save_r := rl.Rectangle{w - PAD - 150, y, 150, 36}
 	cancel_r := rl.Rectangle{save_r.x - 8 - 110, y, 110, 36}
+	add_r := rl.Rectangle{PAD, y, max(150, measure(fonts.body, tr(.Add_Effect_Button)) + 40), 36}
+	if button(fonts.body, add_r, tr(.Add_Effect_Button)) {
+		ui.picker_open = true
+		ui.picker_scroll = 0
+	}
 	if button(fonts.body, cancel_r, tr(.Cancel)) do append(out, Close_Editor{})
 	if button(fonts.body, save_r, tr(.Save), enabled = !has_problem, primary = true) do append(out, Save_Editor{})
 	draw_footer(app, fonts)
 
 	input_blocked = false
+	if ui.picker_open do draw_effect_picker(ui, fonts, out)
 	if e.confirm_discard {
 		inner := min(460, w - 2 * PAD) - 48
 		body := fmt.tprintf(tr(.Discard_Body), e.name)
@@ -109,6 +120,8 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if _, instance, _ := partition_instance(effect.key); instance != "" && instance != "0" do label = fmt.tprintf("%s %s", label, instance)
 		right := row.x + row.width - 12
 		toggle_r := rl.Rectangle{right - on_w, row.y + 8, on_w, row.height - 16}
+		remove_r := rl.Rectangle{right - 30, row.y + 6, 30, row.height - 12}
+		toggle_r.x = remove_r.x - 16 - on_w
 		down_r := rl.Rectangle{toggle_r.x - 20 - 34, row.y + 6, 34, row.height - 12}
 		up_r := rl.Rectangle{down_r.x - 6 - 34, down_r.y, 34, down_r.height}
 		name_w := up_r.x - 12 - (row.x + 44)
@@ -117,6 +130,7 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		if arrow_button(up_r, true, i > 0) do append(out, Move_Effect{i, -1})
 		if arrow_button(down_r, false, i < len(effects) - 1) do append(out, Move_Effect{i, +1})
 		if toggle(fonts.small, toggle_r, tr(effect.enabled ? .On : .Off), effect.enabled) do append(out, Toggle_Effect{i})
+		if cross_button(remove_r) do append(out, Remove_Effect{i})
 	}
 }
 
@@ -125,6 +139,63 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 partition_instance :: proc(key: string) -> (id, instance: string, ok: bool) {
 	for c, i in key do if c == '#' do return key[:i], key[i + 1:], true
 	return key, "", false
+}
+
+// The editor's "Add effect" list: every effect EasyEffects can load, by display name. A click adds it.
+@(private = "file")
+draw_effect_picker :: proc(ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	PICK_ROW_H :: 34
+	h := f32(rl.GetScreenHeight())
+	title_h := f32(fonts.body.baseSize) + 14
+	list_h := clamp(h - 2 * PAD - 24 - title_h - 20 - 36 - 24, PICK_ROW_H * 2, PICK_ROW_H * 8)
+	box := dialog_box(title_h + list_h)
+	text(fonts.body, tr(.Add_Effect_Title), {box.x + 24, box.y + 24}, TEXT)
+
+	// Sorted by the name shown, which depends on the language.
+	ids := make([]string, len(EFFECT_IDS), context.temp_allocator)
+	copy(ids, EFFECT_IDS[:])
+	for i in 1 ..< len(ids) {
+		for j := i; j > 0 && effect_label(ids[j]) < effect_label(ids[j - 1]); j -= 1 do ids[j], ids[j - 1] = ids[j - 1], ids[j]
+	}
+
+	list := rl.Rectangle{box.x + 24, box.y + 24 + title_h, box.width - 48, list_h}
+	content_h := f32(len(ids) * PICK_ROW_H)
+	m := rl.GetMousePosition()
+	in_list := rl.CheckCollisionPointRec(m, list)
+	if in_list do ui.picker_scroll -= rl.GetMouseWheelMove() * PICK_ROW_H
+	ui.picker_scroll = clamp(ui.picker_scroll, 0, max(content_h - list_h, 0))
+
+	rl.DrawRectangleRec(list, BG)
+	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
+	for id, i in ids {
+		row := rl.Rectangle{list.x, list.y + f32(i * PICK_ROW_H) - ui.picker_scroll, list.width - 10, PICK_ROW_H}
+		if row.y + row.height < list.y || row.y > list.y + list.height do continue
+		hovered := in_list && rl.CheckCollisionPointRec(m, row)
+		if hovered do rl.DrawRectangleRec(row, ROW_HOVER)
+		text(fonts.body, effect_label(id), {row.x + 12, row.y + (PICK_ROW_H - f32(fonts.body.baseSize)) / 2}, TEXT)
+		if hovered && rl.IsMouseButtonReleased(.LEFT) {
+			append(out, Add_Effect{id})
+			ui.picker_open = false
+		}
+	}
+	rl.EndScissorMode()
+	thumb_h := max(list_h * list_h / content_h, 24)
+	thumb_y := list.y + (list_h - thumb_h) * ui.picker_scroll / max(content_h - list_h, 1)
+	rl.DrawRectangleRounded({list.x + list.width - 6, thumb_y + 2, 4, thumb_h - 4}, 1, 4, MUTED)
+	rl.DrawRectangleLinesEx(list, 1, LINE)
+
+	cancel_r := rl.Rectangle{box.x + box.width - 24 - 110, box.y + box.height - 24 - 36, 110, 36}
+	if button(fonts.body, cancel_r, tr(.Cancel)) do ui.picker_open = false
+}
+
+// A small button with an x, drawn with lines.
+@(private = "file")
+cross_button :: proc(r: rl.Rectangle) -> bool {
+	clicked := button({}, r, "")
+	cx, cy := r.x + r.width / 2, r.y + r.height / 2
+	rl.DrawLineEx({cx - 5, cy - 5}, {cx + 5, cy + 5}, 2, MUTED)
+	rl.DrawLineEx({cx - 5, cy + 5}, {cx + 5, cy - 5}, 2, MUTED)
+	return clicked
 }
 
 // A small button with a triangle, since the fonts have no arrow glyphs.

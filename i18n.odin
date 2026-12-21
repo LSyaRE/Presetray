@@ -98,6 +98,8 @@ Msg :: enum {
 	Discard,
 	Keep_Editing,
 	Editor_Keys_Hint,
+	Add_Effect_Button,
+	Add_Effect_Title,
 	Refreshed,
 	Language_Saved,
 	Language_Save_Failed,
@@ -154,7 +156,7 @@ MESSAGES := [Lang][Msg]string {
 		.Duplicate_Button     = "Duplicate...",
 		.New_Title            = "New preset",
 		.Duplicate_Title      = "Duplicate \"%s\"",
-		.New_Hint             = "It starts with no effects. Add them in EasyEffects.",
+		.New_Hint             = "It starts with no effects. Add them with Edit...",
 		.Duplicate_Hint       = "A copy with the same effects and settings.",
 		.Name_Placeholder     = "Name",
 		.Create               = "Create",
@@ -169,7 +171,7 @@ MESSAGES := [Lang][Msg]string {
 		.Editor_Title         = "Edit preset",
 		.Name_Label           = "Name",
 		.Effects_Order        = "Effects, in processing order",
-		.Editor_No_Effects    = "This preset has no effects. Add them in EasyEffects.",
+		.Editor_No_Effects    = "No effects yet. Add one with \"+ Add effect\".",
 		.On                   = "On",
 		.Off                  = "Off",
 		.Save                 = "Save",
@@ -183,6 +185,8 @@ MESSAGES := [Lang][Msg]string {
 		.Discard              = "Discard",
 		.Keep_Editing         = "Keep editing",
 		.Editor_Keys_Hint     = "Enter to save, Esc to cancel",
+		.Add_Effect_Button    = "+ Add effect",
+		.Add_Effect_Title     = "Add effect",
 		.Refreshed            = "Preset list refreshed.",
 		.Language_Saved       = "Language saved.",
 		.Language_Save_Failed = "Couldn't save the language: %v",
@@ -236,7 +240,7 @@ MESSAGES := [Lang][Msg]string {
 		.Duplicate_Button     = "Duplicar...",
 		.New_Title            = "Nuevo preajuste",
 		.Duplicate_Title      = "Duplicar \"%s\"",
-		.New_Hint             = "Empieza sin efectos. Añádelos en EasyEffects.",
+		.New_Hint             = "Empieza sin efectos. Añádelos con Editar...",
 		.Duplicate_Hint       = "Una copia con los mismos efectos y ajustes.",
 		.Name_Placeholder     = "Nombre",
 		.Create               = "Crear",
@@ -251,7 +255,7 @@ MESSAGES := [Lang][Msg]string {
 		.Editor_Title         = "Editar preajuste",
 		.Name_Label           = "Nombre",
 		.Effects_Order        = "Efectos, en orden de procesamiento",
-		.Editor_No_Effects    = "Este preajuste no tiene efectos. Añádelos en EasyEffects.",
+		.Editor_No_Effects    = "Aún no hay efectos. Añade uno con \"+ Añadir efecto\".",
 		.On                   = "Activo",
 		.Off                  = "Apagado",
 		.Save                 = "Guardar",
@@ -265,6 +269,8 @@ MESSAGES := [Lang][Msg]string {
 		.Discard              = "Descartar",
 		.Keep_Editing         = "Seguir editando",
 		.Editor_Keys_Hint     = "Intro: guardar · Esc: cancelar",
+		.Add_Effect_Button    = "+ Añadir efecto",
+		.Add_Effect_Title     = "Añadir efecto",
 		.Refreshed            = "Lista de preajustes actualizada.",
 		.Language_Saved       = "Idioma guardado.",
 		.Language_Save_Failed = "No se pudo guardar el idioma: %v",
@@ -358,6 +364,13 @@ effect_label :: proc(id: string) -> string {
 	en, es: string
 	switch id {
 	case "autogain":             en, es = "Autogain", "Ganancia automática"
+	case "autotune":             en, es = "Autotune", "Afinación automática"
+	case "crosstalk_canceller":  en, es = "Crosstalk Canceller", "Cancelador de diafonía"
+	case "crusher":              en, es = "Crusher", "Crusher"
+	case "deepfilternet":        en, es = "DeepFilterNet", "DeepFilterNet"
+	case "harmonizer":           en, es = "Harmonizer", "Armonizador"
+	case "midside_equalizer":    en, es = "Mid-Side Equalizer", "Ecualizador medio-lateral"
+	case "voice_suppressor":     en, es = "Voice Suppressor", "Supresor de voz"
 	case "bass_enhancer":        en, es = "Bass Enhancer", "Realce de graves"
 	case "bass_loudness":        en, es = "Bass Loudness", "Sonoridad de graves"
 	case "compressor":           en, es = "Compressor", "Compresor"
