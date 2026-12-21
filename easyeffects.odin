@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:time"
 
 Kind :: enum {
 	Output,
@@ -90,13 +91,14 @@ write_new_preset :: proc(kind: Kind, name: string, data: []byte) -> os.Error {
 	return write_new_file(dir, name, data)
 }
 
-// write_new_preset for any folder, so tests can use a temporary one.
-write_new_file :: proc(dir, name: string, data: []byte) -> os.Error {
+// write_new_preset for any folder, so tests can use a temporary one. With replace, an existing file
+// is swapped for the new one in a single rename (used to save an edit).
+write_new_file :: proc(dir, name: string, data: []byte, replace := false) -> os.Error {
 	if !valid_preset_name(name) do return .Invalid_Path
 	if err := os.make_directory_all(dir); err != nil && err != .Exist do return err
 	path := strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator)
 	// shortcut: exists-then-rename has a tiny window where a file made in between is replaced; fine for a single user.
-	if os.exists(path) do return .Exist
+	if !replace && os.exists(path) do return .Exist
 	tmp := strings.concatenate({dir, "/.", name, ".json.tmp"}, context.temp_allocator) // not listed: no .json suffix
 	if err := os.write_entire_file(tmp, data); err != nil {
 		os.remove(tmp)
@@ -122,6 +124,63 @@ duplicate_preset :: proc(kind: Kind, from, to: string) -> os.Error {
 	return write_new_preset(kind, to, data)
 }
 
+// When the preset file last changed, to notice edits made elsewhere while the editor is open.
+preset_mtime :: proc(kind: Kind, name: string) -> (time.Time, bool) {
+	dir, err := preset_dir(kind)
+	if err != nil do return {}, false
+	info, stat_err := os.stat(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+	if stat_err != nil do return {}, false
+	return info.modification_time, true
+}
+
+// A preset file with a new effect order and on/off states (temp allocated). Every other key and value
+// is kept, number types included; only the order of keys changes (they come out sorted), which
+// EasyEffects doesn't mind.
+edit_preset_json :: proc(data: []byte, kind: Kind, effects: []Effect) -> (out: []byte, ok: bool) {
+	context.allocator = context.temp_allocator
+	root, err := json.parse(data, parse_integers = true)
+	if err != nil do return nil, false
+	top := root.(json.Object) or_return
+	preset := top[KIND_NAME[kind]].(json.Object) or_return
+	order := make(json.Array, 0, len(effects))
+	for e in effects {
+		append(&order, json.String(e.key))
+		if settings, is_obj := preset[e.key].(json.Object); is_obj {
+			settings["bypass"] = json.Boolean(!e.enabled)
+			preset[e.key] = settings // maps can move when they grow: store the copy back
+		}
+	}
+	preset["plugins_order"] = order
+	top[KIND_NAME[kind]] = preset
+	bytes, marshal_err := json.marshal(json.Value(top), {pretty = true, use_spaces = true, spaces = 4, sort_maps_by_key = true})
+	if marshal_err != nil do return nil, false
+	return bytes, true
+}
+
+Save_Result :: enum {
+	Saved,
+	Failed,
+	Old_Kept, // renamed: the new file is saved but the old one couldn't go to the trash
+}
+
+// Saves an edited preset, renamed if new_name differs. A rename writes the new file first and only
+// then moves the old one to the trash, so a failure never loses the preset.
+save_preset_edit :: proc(kind: Kind, name, new_name: string, effects: []Effect) -> (Save_Result, os.Error) {
+	dir, err := preset_dir(kind)
+	if err != nil do return .Failed, err
+	data, read_err := os.read_entire_file(strings.concatenate({dir, "/", name, ".json"}, context.temp_allocator), context.temp_allocator)
+	if read_err != nil do return .Failed, read_err
+	out, ok := edit_preset_json(data, kind, effects)
+	if !ok do return .Failed, .Invalid_File
+	if new_name == name {
+		if write_err := write_new_file(dir, name, out, replace = true); write_err != nil do return .Failed, write_err
+		return .Saved, nil
+	}
+	if write_err := write_new_file(dir, new_name, out); write_err != nil do return .Failed, write_err
+	if !trash_preset(kind, name) do return .Old_Kept, nil
+	return .Saved, nil
+}
+
 // Moves a preset file to the desktop trash (freedesktop spec, via GLib's `gio trash`), so the file
 // manager can restore it. Never deletes in place.
 trash_preset :: proc(kind: Kind, name: string) -> bool {
@@ -135,9 +194,10 @@ trash_preset :: proc(kind: Kind, name: string) -> bool {
 	return exec_err == nil && state.exit_code == 0
 }
 
-// One entry of a preset's "plugins_order": "bass_enhancer#0" -> id "bass_enhancer".
+// One entry of a preset's "plugins_order".
 Effect :: struct {
-	id:      string,
+	key:     string, // owned: "bass_enhancer#0", also the key of the effect's settings
+	id:      string, // part of key: "bass_enhancer"
 	enabled: bool, // false when the effect's own "bypass" is true
 }
 
@@ -161,18 +221,19 @@ parse_preset_effects :: proc(data: []byte, kind: Kind, allocator := context.allo
 	list := make([dynamic]Effect, 0, len(order), allocator)
 	for entry in order {
 		key := entry.(json.String) or_continue
-		id, _, _ := strings.partition(key, "#")
 		enabled := true
 		if settings, is_obj := preset[key].(json.Object); is_obj {
 			if bypass, is_bool := settings["bypass"].(json.Boolean); is_bool do enabled = !bypass
 		}
-		append(&list, Effect{strings.clone(id, allocator), enabled})
+		owned := strings.clone(key, allocator)
+		id, _, _ := strings.partition(owned, "#")
+		append(&list, Effect{owned, id, enabled})
 	}
 	return list[:], true
 }
 
 effects_destroy :: proc(effects: []Effect) {
-	for e in effects do delete(e.id)
+	for e in effects do delete(e.key)
 	delete(effects)
 }
 

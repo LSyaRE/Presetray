@@ -1,5 +1,6 @@
 package main
 
+import "core:encoding/json"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -114,9 +115,9 @@ test_parse_preset_effects :: proc(t: ^testing.T) {
 	defer effects_destroy(effects)
 	testing.expect(t, ok)
 	testing.expect_value(t, len(effects), 3)
-	testing.expect_value(t, effects[0], Effect{"bass_enhancer", true})
+	testing.expect(t, effects[0].key == "bass_enhancer#0" && effects[0].id == "bass_enhancer" && effects[0].enabled)
 	testing.expect_value(t, effects[1].enabled, false) // "bypass": true inside the preset
-	testing.expect_value(t, effects[2], Effect{"limiter", true}) // instance number dropped, no settings = on
+	testing.expect(t, effects[2].id == "limiter" && effects[2].enabled) // instance number dropped, no settings = on
 
 	_, ok = parse_preset_effects(transmute([]byte)fixture, .Input) // wrong kind
 	testing.expect(t, !ok)
@@ -238,4 +239,66 @@ usedPresets=Bass:16
 	defer { for s in kept do delete(s); delete(kept) }
 	testing.expect_value(t, len(kept), MOST_USED_MAX) // "Old One" no longer exists; capped at 5
 	testing.expect_value(t, kept[2], "Rock")
+}
+
+@(test)
+test_edit_preset_json :: proc(t: ^testing.T) {
+	fixture := `{"output": {"blocklist": ["app"], "plugins_order": ["bass_enhancer#0", "limiter#0"],
+		"bass_enhancer#0": {"bypass": false, "amount": 6.0, "num": 32, "nested": {"a": [1, 2.5]}},
+		"limiter#0": {"bypass": false}}, "extra": "kept"}`
+	effects := []Effect{{key = "limiter#0", enabled = true}, {key = "bass_enhancer#0", enabled = false}}
+	out, ok := edit_preset_json(transmute([]byte)fixture, .Output, effects)
+	testing.expect(t, ok)
+
+	root, err := json.parse(out, parse_integers = true, allocator = context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	top := root.(json.Object)
+	preset := top["output"].(json.Object)
+	order := preset["plugins_order"].(json.Array)
+	testing.expect_value(t, order[0].(json.String), "limiter#0") // new order
+	bass := preset["bass_enhancer#0"].(json.Object)
+	testing.expect_value(t, bass["bypass"].(json.Boolean), true) // switched off
+	testing.expect_value(t, bass["amount"].(json.Float), 6.0) // the rest kept, types included
+	testing.expect_value(t, bass["num"].(json.Integer), 32)
+	testing.expect_value(t, bass["nested"].(json.Object)["a"].(json.Array)[1].(json.Float), 2.5)
+	testing.expect_value(t, preset["blocklist"].(json.Array)[0].(json.String), "app")
+	testing.expect_value(t, top["extra"].(json.String), "kept")
+
+	_, ok = edit_preset_json(transmute([]byte)fixture, .Input, effects) // wrong kind
+	testing.expect(t, !ok)
+}
+
+@(test)
+test_editor_actions :: proc(t: ^testing.T) {
+	app: App
+	defer { clear_effects(&app); for &m in app.effects do delete(m) }
+	update(&app, Toggle_Effect{0}) // not editing: ignored
+	testing.expect(t, app.screen == .Main)
+
+	original := make([]Effect, 2)
+	original[0] = {key = strings.clone("bass_enhancer#0"), enabled = true}
+	original[1] = {key = strings.clone("limiter#0"), enabled = true}
+	app.screen = .Editor
+	app.editor = {name = strings.clone("Bass"), new_name = strings.clone("Bass"), original = original}
+	for e in original do append(&app.editor.effects, Effect{key = strings.clone(e.key), enabled = e.enabled})
+	testing.expect(t, !editor_dirty(app.editor))
+
+	update(&app, Move_Effect{0, -1}) // already first
+	update(&app, Move_Effect{1, +1}) // already last
+	testing.expect(t, !editor_dirty(app.editor))
+	update(&app, Move_Effect{0, +1})
+	testing.expect_value(t, app.editor.effects[0].key, "limiter#0")
+	update(&app, Move_Effect{1, -1}) // back: same as opened
+	testing.expect(t, !editor_dirty(app.editor))
+
+	update(&app, Toggle_Effect{1})
+	testing.expect(t, editor_dirty(app.editor) && !app.editor.effects[1].enabled)
+	update(&app, Close_Editor{}) // unsaved changes: asks first
+	testing.expect(t, app.screen == .Editor && app.editor.confirm_discard)
+	update(&app, Cancel_Discard{})
+	update(&app, Toggle_Effect{1})
+	update(&app, Set_Editor_Name{"  Bass  "}) // trimmed: still the same name
+	testing.expect(t, !editor_dirty(app.editor))
+	update(&app, Close_Editor{}) // nothing changed: closes at once
+	testing.expect(t, app.screen == .Main)
 }

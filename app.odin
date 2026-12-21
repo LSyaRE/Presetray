@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
+import "core:time"
 import "core:unicode"
 import "core:unicode/utf8"
 
@@ -35,6 +36,24 @@ App :: struct {
 	confirm_delete: bool, // the "Delete preset?" dialog is open for the selected preset
 	name_dialog:    Name_Dialog, // the dialog asking a new preset's name
 	most_used:      [Kind][]string, // EasyEffects' most-used presets that still exist, up to MOST_USED_MAX
+	screen:         Screen,
+	editor:         Editor, // valid while screen == .Editor
+}
+
+Screen :: enum {
+	Main,
+	Editor,
+}
+
+// A preset being edited: a working copy of its name and effects, saved only on Save.
+Editor :: struct {
+	kind:            Kind,
+	name:            string, // owned; the file being edited
+	new_name:        string, // owned; as typed
+	effects:         [dynamic]Effect, // working copy; keys owned
+	original:        []Effect, // as opened, for the unsaved-changes check
+	mtime:           time.Time, // the file's, when opened
+	confirm_discard: bool, // the "Discard changes?" dialog is open
 }
 
 MOST_USED_MAX :: 5
@@ -65,6 +84,13 @@ Action :: union {
 	Ask_Name,
 	Cancel_Name,
 	Create_Preset,
+	Open_Editor,
+	Set_Editor_Name,
+	Toggle_Effect,
+	Move_Effect,
+	Save_Editor,
+	Close_Editor,
+	Cancel_Discard,
 }
 
 Switch_Kind :: struct {
@@ -90,6 +116,21 @@ Cancel_Name :: struct {}
 Create_Preset :: struct {
 	name: string, // as typed; trimmed and checked here
 }
+Open_Editor :: struct {} // edit the selected preset
+Set_Editor_Name :: struct {
+	name: string,
+}
+Toggle_Effect :: struct {
+	index: int,
+}
+Move_Effect :: struct {
+	index, by: int, // by -1: earlier in the chain, +1: later
+}
+Save_Editor :: struct {}
+Close_Editor :: struct {
+	discard: bool, // false: asks first if there are unsaved changes
+}
+Cancel_Discard :: struct {}
 
 app_init :: proc(app: ^App, poller: ^Poller) {
 	app.poller, app.activated_at = poller, -100
@@ -164,6 +205,46 @@ update :: proc(app: ^App, action: Action) {
 		set_status(app, false, tr(.Created), name)
 		reload_presets(app)
 		if i := index_of(app.presets[app.kind], name); i >= 0 do app.selected = i
+	case Open_Editor:
+		presets := app.presets[app.kind]
+		if len(presets) == 0 || app.screen == .Editor do return
+		name := presets[app.selected]
+		effects, ok := preset_effects(app.kind, name)
+		mtime, has_mtime := preset_mtime(app.kind, name)
+		if !ok || !has_mtime {
+			effects_destroy(effects)
+			set_status(app, true, tr(.Open_Failed), name)
+			return
+		}
+		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime}
+		for e in effects do append(&app.editor.effects, Effect{strings.clone(e.key), "", e.enabled})
+		for &e in app.editor.effects do e.id, _, _ = strings.partition(e.key, "#")
+		app.screen = .Editor
+		app.status = ""
+	case Set_Editor_Name:
+		if app.screen != .Editor do return
+		delete(app.editor.new_name)
+		app.editor.new_name = strings.clone(a.name)
+	case Toggle_Effect:
+		if app.screen != .Editor || a.index < 0 || a.index >= len(app.editor.effects) do return
+		app.editor.effects[a.index].enabled = !app.editor.effects[a.index].enabled
+	case Move_Effect:
+		effects := app.editor.effects[:]
+		to := a.index + a.by
+		if app.screen != .Editor || a.index < 0 || a.index >= len(effects) || to < 0 || to >= len(effects) do return
+		effects[a.index], effects[to] = effects[to], effects[a.index]
+	case Save_Editor:
+		if app.screen != .Editor do return
+		save_editor(app)
+	case Close_Editor:
+		if app.screen != .Editor do return
+		if !a.discard && editor_dirty(app.editor) {
+			app.editor.confirm_discard = true
+			return
+		}
+		close_editor(app)
+	case Cancel_Discard:
+		app.editor.confirm_discard = false
 	case Start:
 		if app.running || app.starting do return
 		p, err := start_easyeffects()
@@ -299,6 +380,72 @@ next_match :: proc(list: []string, from: int, c: rune) -> int {
 		if unicode.to_lower(first) == target do return i
 	}
 	return -1
+}
+
+// Why the editor can't save under the typed name, or nil. Keeping the current name is always fine.
+editor_name_problem :: proc(app: App) -> Maybe(Msg) {
+	name := strings.trim_space(app.editor.new_name)
+	if name == app.editor.name do return nil
+	return name_problem(name, app.presets[app.editor.kind])
+}
+
+editor_dirty :: proc(e: Editor) -> bool {
+	if strings.trim_space(e.new_name) != e.name || len(e.effects) != len(e.original) do return true
+	for effect, i in e.effects {
+		if effect.key != e.original[i].key || effect.enabled != e.original[i].enabled do return true
+	}
+	return false
+}
+
+@(private = "file")
+close_editor :: proc(app: ^App) {
+	e := &app.editor
+	delete(e.name)
+	delete(e.new_name)
+	for effect in e.effects do delete(effect.key)
+	delete(e.effects)
+	effects_destroy(e.original)
+	app.editor = {}
+	app.screen = .Main
+}
+
+@(private = "file")
+save_editor :: proc(app: ^App) {
+	e := &app.editor
+	if !editor_dirty(e^) {
+		close_editor(app)
+		return
+	}
+	new_name := strings.clone(strings.trim_space(e.new_name), context.temp_allocator)
+	if problem, bad := editor_name_problem(app^).?; bad {
+		set_status(app, true, tr(problem))
+		return
+	}
+	// EasyEffects may have saved the file since it was opened; writing now would undo that.
+	if mtime, ok := preset_mtime(e.kind, e.name); !ok || mtime != e.mtime {
+		set_status(app, true, tr(.Changed_On_Disk), e.name)
+		return
+	}
+	result, err := save_preset_edit(e.kind, e.name, new_name, e.effects[:])
+	switch result {
+	case .Failed:
+		set_status(app, true, tr(.Save_Failed), e.name, err)
+		return
+	case .Old_Kept:
+		set_status(app, true, tr(.Saved_Old_Kept), new_name, e.name)
+	case .Saved:
+		set_status(app, false, tr(.Saved), new_name)
+	}
+	kind, was_active := e.kind, app.running && app.active[e.kind] == e.name
+	close_editor(app)
+	app.kind = kind
+	reload_presets(app)
+	if i := index_of(app.presets[kind], new_name); i >= 0 do app.selected = i
+	// Load it again so the change is heard (and EasyEffects follows a rename).
+	if was_active && app.job == nil {
+		app.job = job_start({kind = .Load, name = new_name})
+		poller_bump(app.poller)
+	}
 }
 
 // Why a new preset can't be called `name`, or nil. Compared ignoring case, so "bass" and "Bass" can't

@@ -23,6 +23,9 @@ Ui :: struct {
 	last_selected: int, // to notice a selection change
 	name:          Text_Field, // the name dialog's field
 	name_dialog:   Name_Dialog, // to notice the dialog opening and fill the field
+	screen:        Screen, // to notice the editor opening and fill its name field
+	editor_name:   Text_Field,
+	editor_scroll: f32,
 }
 
 SIDE_H   :: CHIP_H + 4 // the small buttons under Activate
@@ -31,6 +34,17 @@ SIDE_GAP :: 6
 Actions :: [dynamic]Action
 
 read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
+	if app.screen != ui.screen {
+		ui.screen = app.screen
+		if app.screen == .Editor {
+			field_set(&ui.editor_name, app.editor.name)
+			ui.editor_scroll = 0
+		}
+	}
+	if app.screen == .Editor {
+		editor_keys(app, ui, out)
+		return
+	}
 	// Fill the field when the name dialog opens, before this frame's typing reaches it.
 	if app.name_dialog != ui.name_dialog {
 		ui.name_dialog = app.name_dialog
@@ -80,6 +94,10 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 }
 
 draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	if app.screen == .Editor {
+		draw_editor(app, ui, fonts, out)
+		return
+	}
 	if app.kind != ui.kind {
 		ui.kind, ui.open, ui.scroll = app.kind, false, 0
 	}
@@ -112,11 +130,13 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
 }
 
-// New, Duplicate and Delete under Activate, quieter than it: they're occasional and shouldn't
+// Edit, New, Duplicate and Delete under Activate, quieter than it: they're occasional and shouldn't
 // compete with activating. Delete last, away from the button above.
 @(private = "file")
 draw_side_buttons :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	r := rl.Rectangle{f32(rl.GetScreenWidth()) - PAD - PRIMARY_W, EFFECTS_Y - 2, PRIMARY_W, SIDE_H}
+	if button(fonts.small, r, tr(.Edit_Button), enabled = !ui.open) do append(out, Open_Editor{})
+	r.y += SIDE_H + SIDE_GAP
 	if button(fonts.small, r, tr(.New_Button), enabled = !ui.open) do append(out, Ask_Name{.New})
 	r.y += SIDE_H + SIDE_GAP
 	if button(fonts.small, r, tr(.Duplicate_Button), enabled = !ui.open) do append(out, Ask_Name{.Duplicate})
@@ -125,7 +145,6 @@ draw_side_buttons :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 }
 
 // Dims the screen and draws an empty dialog box of the given content height, centred; returns the box.
-@(private = "file")
 dialog_box :: proc(content_h: f32) -> rl.Rectangle {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawRectangleRec({0, 0, w, h}, rl.Color{0, 0, 0, 160})
@@ -138,12 +157,13 @@ dialog_box :: proc(content_h: f32) -> rl.Rectangle {
 }
 
 // The two buttons at a dialog's bottom right: Cancel and the action.
-@(private = "file")
-dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false) -> (cancel, ok: bool) {
+dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false, cancel_label := "") -> (cancel, ok: bool) {
+	cancel_text := cancel_label if cancel_label != "" else tr(.Cancel)
 	bw := max(150, measure(fonts.body, action) + 40)
+	cw := max(110, measure(fonts.body, cancel_text) + 40)
 	ok_r := rl.Rectangle{box.x + box.width - 24 - bw, box.y + box.height - 24 - 36, bw, 36}
-	cancel_r := rl.Rectangle{ok_r.x - 8 - 110, ok_r.y, 110, 36}
-	cancel = button(fonts.body, cancel_r, tr(.Cancel))
+	cancel_r := rl.Rectangle{ok_r.x - 8 - cw, ok_r.y, cw, 36}
+	cancel = button(fonts.body, cancel_r, cancel_text)
 	ok = button(fonts.body, ok_r, action, enabled = enabled, primary = !danger, danger = danger)
 	return
 }
@@ -416,11 +436,11 @@ draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 }
 
 // Last action result, or the keyboard hint.
-@(private = "file")
 draw_footer :: proc(app: App, fonts: Fonts) {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawLineV({PAD, h - FOOTER_H}, {w - PAD, h - FOOTER_H}, DIVIDER)
-	footer := app.status if app.status != "" else tr(.Keys_Hint)
+	hint := tr(.Editor_Keys_Hint) if app.screen == .Editor else tr(.Keys_Hint)
+	footer := app.status if app.status != "" else hint
 	text(fonts.small, fit(fonts.small, footer, w - 2 * PAD), {PAD, h - FOOTER_H + 16}, app.status_error ? ERROR : MUTED)
 }
 

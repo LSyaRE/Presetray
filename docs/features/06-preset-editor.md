@@ -52,3 +52,30 @@ remove effects, and adjust each effect's main settings.
 
 Renaming, reordering and turning effects on or off are saved, EasyEffects loads the result and the
 rest of the file is unchanged.
+
+## Status
+
+Step 1 built on 2026-12-21:
+
+- `easyeffects.odin`: `Effect` now keeps its full key (`bass_enhancer#0`); `edit_preset_json` rewrites
+  `plugins_order` and each effect's `bypass` through `core:encoding/json` (`parse_integers` keeps
+  integers as integers; keys come out sorted, values and types unchanged, checked on real presets);
+  `save_preset_edit` replaces the file with one rename, or for a rename writes the new file first and
+  then trashes the old one (`Old_Kept` if that last step fails); `preset_mtime`.
+- `app.odin`: `Screen` (`Main`, `Editor`) and `Editor` (working copy, original for the unsaved-changes
+  check, mtime); actions `Open_Editor`, `Set_Editor_Name`, `Toggle_Effect`, `Move_Effect`,
+  `Save_Editor`, `Close_Editor{discard}`, `Cancel_Discard`. Save refuses when the file changed on disk,
+  reloads the preset in EasyEffects when it was the active one, and closes without writing when
+  nothing changed.
+- `view_editor.odin` (new): name field, effect rows (position, name, up/down buttons, on/off switch)
+  with wheel scrolling and a scrollbar, Cancel/Save, and a "Discard changes?" dialog. "Edit..." heads
+  the buttons under Activate.
+
+Differences from the design: up/down buttons instead of drag handles (simpler, works without precise
+dragging); Delete stays on the main screen; renaming only to a different name ignoring case (a
+case-only rename like "bass" -> "Bass" is refused as taken).
+
+Checked against the real EasyEffects with a copy of Bass: a save after the file changed on disk was
+refused; toggling, reordering and renaming saved, the old file went to the trash, everything else in
+the JSON is identical, and EasyEffects loaded the result (the active preset was restored and the test
+preset trashed). Checked in the app on 2026-12-21.
