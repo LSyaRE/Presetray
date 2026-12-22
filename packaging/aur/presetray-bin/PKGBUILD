@@ -1,0 +1,39 @@
+# Maintainer: LSyaRE
+pkgname=presetray-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Switch, edit and manage your EasyEffects presets from a small app or the system tray"
+arch=('x86_64')
+url="https://github.com/LSyaRE/Presetray"
+license=('GPL-3.0-or-later')
+# GLFW (inside raylib) opens libGL and the X extensions at run time, so they are listed here.
+depends=('glibc' 'libx11' 'libxrandr' 'libxcursor' 'libxi' 'libxinerama' 'libglvnd' 'dbus' 'fontconfig')
+optdepends=('easyeffects: the audio engine whose presets Presetray manages'
+            'libpulse: pactl, for the Autoload screen'
+            'glib2: gio, to move deleted presets to the trash')
+provides=('presetray')
+conflicts=('presetray')
+options=('!strip' '!debug')
+source=("presetray-linux-x86_64-$pkgver.tar.gz::$url/releases/download/v$pkgver/presetray-linux-x86_64.tar.gz")
+sha256sums=('19bdce3a4eb2ee92e449090d54cd8da5c0add87abb3cd740dbb38084be330074')
+
+package() {
+	cd presetray
+	install -Dm755 presetray "$pkgdir/usr/bin/presetray"
+	install -Dm644 presetray.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/presetray.svg"
+	install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/presetray/"
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/presetray.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Presetray
+GenericName=EasyEffects Preset Manager
+Comment=Switch, edit and manage your EasyEffects presets
+Exec=presetray
+Icon=presetray
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=easyeffects;presets;equalizer;audio;pipewire;tray;
+StartupWMClass=Presetray
+DESKTOP
+}

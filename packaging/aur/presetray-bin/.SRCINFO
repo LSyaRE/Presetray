@@ -1,0 +1,27 @@
+pkgbase = presetray-bin
+	pkgdesc = Switch, edit and manage your EasyEffects presets from a small app or the system tray
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/LSyaRE/Presetray
+	arch = x86_64
+	license = GPL-3.0-or-later
+	depends = glibc
+	depends = libx11
+	depends = libxrandr
+	depends = libxcursor
+	depends = libxi
+	depends = libxinerama
+	depends = libglvnd
+	depends = dbus
+	depends = fontconfig
+	optdepends = easyeffects: the audio engine whose presets Presetray manages
+	optdepends = libpulse: pactl, for the Autoload screen
+	optdepends = glib2: gio, to move deleted presets to the trash
+	provides = presetray
+	conflicts = presetray
+	options = !strip
+	options = !debug
+	source = presetray-linux-x86_64-0.1.0.tar.gz::https://github.com/LSyaRE/Presetray/releases/download/v0.1.0/presetray-linux-x86_64.tar.gz
+	sha256sums = 19bdce3a4eb2ee92e449090d54cd8da5c0add87abb3cd740dbb38084be330074
+
+pkgname = presetray-bin
