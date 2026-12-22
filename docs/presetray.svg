@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" role="img" aria-label="Presetray">
+  <!-- The app's logo: a P with a rising sound line. tray.odin draws the same shapes for the tray and window icons. -->
+  <g fill="none" stroke="#5CC8A8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18.5 14.5 V49.5" stroke-width="9"/>
+    <path d="M23 14.5 H34 A11.5 11.5 0 0 1 34 37.5 H23" stroke-width="9"/>
+    <path d="M38 52 L44 44 L50 49 L56 40" stroke-width="5"/>
+  </g>
+</svg>

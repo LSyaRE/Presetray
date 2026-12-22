@@ -26,6 +26,7 @@ main :: proc() {
 	rl.SetConfigFlags(flags)
 	rl.InitWindow(760, 600, "Presetray") // room for the equalizer's full-size chart and a few of its rows
 	defer rl.CloseWindow()
+	set_window_icon()
 	rl.SetWindowMinSize(560, 400)
 	rl.SetTargetFPS(60)
 	rl.SetExitKey(.KEY_NULL) // Esc closes the preset dropdown, not the app.
@@ -136,4 +137,13 @@ migrate_config_dir :: proc(config: string) {
 	old_dir := strings.concatenate({config, "/effects_arch"}, context.temp_allocator)
 	new_dir := strings.concatenate({config, "/presetray"}, context.temp_allocator)
 	if os.exists(old_dir) && !os.exists(new_dir) do os.rename(old_dir, new_dir)
+}
+
+// The logo as the window icon (taskbar, window switcher). Wayland ignores it: there the desktop
+// takes the icon from an installed .desktop file instead.
+set_window_icon :: proc() {
+	SIZE :: 64
+	pixels := make([]rl.Color, SIZE * SIZE, context.temp_allocator)
+	for c, i in logo_coverage(SIZE, context.temp_allocator) do pixels[i] = {ACCENT.r, ACCENT.g, ACCENT.b, u8(c * 255 + 0.5)}
+	rl.SetWindowIcon({data = raw_data(pixels), width = SIZE, height = SIZE, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8})
 }

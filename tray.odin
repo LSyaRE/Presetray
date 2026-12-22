@@ -13,6 +13,7 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -257,20 +258,48 @@ SNI_IFACE :: "org.kde.StatusNotifierItem"
 SNI_PROPERTIES :: [?]string{"Category", "Id", "Title", "Status", "IconName", "IconPixmap", "IconThemePath", "ToolTip", "ItemIsMenu", "Menu", "WindowId"}
 TRAY_ICON_SIZES :: [?]int{22, 44}
 
-// The tray icon: four equalizer bars in the app's accent colour, ARGB32 in network byte order as
+// The app's logo (docs/presetray.svg): a P with a rising sound line, in a 64-unit square.
+// Each stroke is a segment with its half width; round caps and joins come from the distance.
+@(private = "file")
+LOGO_STROKES :: [?]struct{a, b: [2]f32, half: f32}{
+	{{18.5, 14.5}, {18.5, 49.5}, 4.5}, // stem
+	{{23, 14.5}, {34, 14.5}, 4.5}, // top of the bowl
+	{{23, 37.5}, {34, 37.5}, 4.5}, // bottom of the bowl
+	{{38, 52}, {44, 44}, 2.5}, // sound line
+	{{44, 44}, {50, 49}, 2.5},
+	{{50, 49}, {56, 40}, 2.5},
+}
+@(private = "file") LOGO_ARC_CENTER :: [2]f32{34, 26} // the bowl's right half: radius 11.5, half width 4.5
+
+// How much of each pixel of a size×size square the logo covers, 0 to 1, row by row from the top.
+logo_coverage :: proc(size: int, allocator := context.allocator) -> []f32 {
+	cover := make([]f32, size * size, allocator)
+	unit := 64 / f32(size)
+	for y in 0 ..< size do for x in 0 ..< size {
+		p := [2]f32{(f32(x) + 0.5) * unit, (f32(y) + 0.5) * unit}
+		d := max(f32)
+		for s in LOGO_STROKES {
+			ab, ap := s.b - s.a, p - s.a
+			t := clamp((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y), 0, 1)
+			q := p - (s.a + t * ab)
+			d = min(d, math.sqrt(q.x * q.x + q.y * q.y) - s.half)
+		}
+		if p.x >= LOGO_ARC_CENTER.x {
+			c := p - LOGO_ARC_CENTER
+			d = min(d, abs(math.sqrt(c.x * c.x + c.y * c.y) - 11.5) - 4.5)
+		}
+		cover[y * size + x] = clamp(0.5 - d / unit, 0, 1) // a one-pixel soft edge
+	}
+	return cover
+}
+
+// The tray icon: the logo in the app's accent colour, ARGB32 in network byte order as
 // StatusNotifierItem wants. Its own look tells it apart from EasyEffects' icon in the same tray.
 tray_icon :: proc(size: int, allocator := context.allocator) -> []u8 {
 	pixels := make([]u8, size * size * 4, allocator)
-	HEIGHTS :: [4]f32{0.55, 0.9, 0.4, 0.7}
-	bar := max(size / 7, 2)
-	gap := (size - 4 * bar) / 5
-	for h, i in HEIGHTS {
-		x0 := gap + i * (bar + gap)
-		top := size - 1 - int(h * f32(size - 2))
-		for y in top ..< size - 1 do for x in x0 ..< x0 + bar {
-			p := pixels[(y * size + x) * 4:]
-			p[0], p[1], p[2], p[3] = ACCENT.a, ACCENT.r, ACCENT.g, ACCENT.b
-		}
+	for c, i in logo_coverage(size, context.temp_allocator) {
+		p := pixels[i * 4:]
+		p[0], p[1], p[2], p[3] = u8(c * 255 + 0.5), ACCENT.r, ACCENT.g, ACCENT.b
 	}
 	return pixels
 }

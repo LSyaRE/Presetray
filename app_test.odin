@@ -559,7 +559,7 @@ test_tray_menu :: proc(t: ^testing.T) {
 
 	icon := tray_icon(22, context.temp_allocator)
 	testing.expect_value(t, len(icon), 22 * 22 * 4)
-	testing.expect_value(t, icon[(20 * 22 + 4) * 4], ACCENT.a) // a bar pixel near the bottom, ARGB
+	testing.expect_value(t, icon[(11 * 22 + 6) * 4], 255) // inside the P's stem, ARGB: alpha first
 	testing.expect_value(t, icon[0], 0) // transparent corner
 }
 

@@ -1,8 +1,10 @@
+<p align="center"><img src="docs/presetray.svg" width="128" height="128" alt=""></p>
+
 # Presetray
 
-A small Linux desktop app for managing your [EasyEffects](https://github.com/wwmm/easyeffects) presets: switch, create, edit and delete them without opening the EasyEffects window.
+Presetray is a small, fast Linux app for managing your [EasyEffects](https://github.com/wwmm/easyeffects) presets. Switch between sounds from the system tray, see what each preset does at a glance, and create, edit or delete presets without opening EasyEffects. It works directly with EasyEffects' own files, so nothing gets out of sync, and deleted presets go to the trash where you can get them back.
 
-EasyEffects stays the audio engine. Presetray only reads and writes its preset files and talks to it through its command line, so everything you do here shows up in EasyEffects too.
+EasyEffects stays the audio engine: Presetray only manages its presets.
 
 ## Features
 

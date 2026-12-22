@@ -73,7 +73,7 @@ Built on 2026-12-21 with option 1, no new runtime dependency:
   hidden the loop doesn't draw and polls at 20 Hz.
 
 Also built, from the plan's edge cases:
-- Its own icon, `tray_icon` (four equalizer bars in the accent colour, sent as `IconPixmap` at 22 and
+- Its own icon, `tray_icon` (the Presetray logo in the accent colour, sent as `IconPixmap` at 22 and
   44 px), so it isn't confused with EasyEffects' own tray icon, which also lists presets.
 - "Start at login" (a checkbox in the tray menu): writes `~/.config/autostart/presetray.desktop`,
   which runs this binary with `--tray`; unchecking moves the file to the trash. `--tray` starts with
