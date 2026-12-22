@@ -13,16 +13,18 @@ package main
 
 import "core:slice"
 import "core:os"
+import "core:strings"
 import rl "vendor:raylib"
 
 main :: proc() {
+	migrate_from_effects_arch()
 	tray := tray_start() // nil without a tray host: closing the window then quits
 	// --tray (used by the login entry): start hidden in the tray, if there is one.
 	hidden := tray != nil && slice.contains(os.args[1:], "--tray")
 	flags: rl.ConfigFlags = {.WINDOW_RESIZABLE, .MSAA_4X_HINT, .VSYNC_HINT}
 	if hidden do flags += {.WINDOW_HIDDEN}
 	rl.SetConfigFlags(flags)
-	rl.InitWindow(760, 600, "effects_arch") // room for the equalizer's full-size chart and a few of its rows
+	rl.InitWindow(760, 600, "Presetray") // room for the equalizer's full-size chart and a few of its rows
 	defer rl.CloseWindow()
 	rl.SetWindowMinSize(560, 400)
 	rl.SetTargetFPS(60)
@@ -116,4 +118,22 @@ foreign import raylib_glfw {"vendor:raylib/linux/libraylib.a", "system:dl", "sys
 @(default_calling_convention = "c")
 foreign raylib_glfw {
 	glfwSetWindowShouldClose :: proc(window: rawptr, value: i32) ---
+}
+
+// The app was called effects_arch. Move its config (language, "Apply and listen" backups) and its
+// login entry to the new name, so an update loses neither the language nor a preset to recover.
+migrate_from_effects_arch :: proc() {
+	config, err := os.user_config_dir(context.temp_allocator)
+	if err != nil do return
+	migrate_config_dir(config)
+	// The old entry starts the old binary: write the new one first, drop the old only once that worked.
+	old_entry := strings.concatenate({config, "/autostart/effects_arch.desktop"}, context.temp_allocator)
+	if os.exists(old_entry) && set_autostart(true) do os.remove(old_entry)
+}
+
+// Never over an existing presetray folder: that one is newer.
+migrate_config_dir :: proc(config: string) {
+	old_dir := strings.concatenate({config, "/effects_arch"}, context.temp_allocator)
+	new_dir := strings.concatenate({config, "/presetray"}, context.temp_allocator)
+	if os.exists(old_dir) && !os.exists(new_dir) do os.rename(old_dir, new_dir)
 }

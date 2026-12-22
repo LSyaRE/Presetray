@@ -302,7 +302,7 @@ MESSAGES := [Lang][Msg]string {
 		.Listening_Short      = "Playing · Cancel reverts",
 		.Help_Button          = "Help",
 		.Help_Title           = "Help",
-		.Help_Text            = "Presets: pick one from the list to see its effects, then press Activate (or Enter) to load it in EasyEffects. Most used presets are one click away (Alt+1 to Alt+5). Click an effect or the equalizer curve to open its settings in the editor. Effects on/off (Ctrl+B) switches every effect off or on at once. Tab moves between controls, Ctrl+Tab between Output and Input. A crossed-out effect is switched off in that preset.\nEdit (Ctrl+E): rename a preset; add, remove, reorder and switch its effects; adjust their settings. Apply and listen (Ctrl+Enter) lets you hear a change before saving, and Cancel puts the preset back as it was. Insert adds an effect, Ctrl+Z undoes, Ctrl+S saves.\nSettings: drag a slider, press Left/Right (Shift for bigger steps) or click the value to type it. The tick under a slider is EasyEffects' default; right-click a setting (or press Backspace) to go back to it, or Ctrl+R for the whole effect. The equalizer shows its bands as bars: drag one up or down, or use Left/Right to pick a band and Up/Down to change it; the bars show ±12 dB, a band's row goes to ±36. Cancel or Esc takes back what you changed in the dialog.\nAutoload (Ctrl+L): choose the preset EasyEffects loads when sound plays through a device's port, such as headphones.\nDeleted presets go to the trash and can be restored from your file manager. effects_arch only edits EasyEffects' own files; EasyEffects still does the sound.",
+		.Help_Text            = "Presets: pick one from the list to see its effects, then press Activate (or Enter) to load it in EasyEffects. Most used presets are one click away (Alt+1 to Alt+5). Click an effect or the equalizer curve to open its settings in the editor. Effects on/off (Ctrl+B) switches every effect off or on at once. Tab moves between controls, Ctrl+Tab between Output and Input. A crossed-out effect is switched off in that preset.\nEdit (Ctrl+E): rename a preset; add, remove, reorder and switch its effects; adjust their settings. Apply and listen (Ctrl+Enter) lets you hear a change before saving, and Cancel puts the preset back as it was. Insert adds an effect, Ctrl+Z undoes, Ctrl+S saves.\nSettings: drag a slider, press Left/Right (Shift for bigger steps) or click the value to type it. The tick under a slider is EasyEffects' default; right-click a setting (or press Backspace) to go back to it, or Ctrl+R for the whole effect. The equalizer shows its bands as bars: drag one up or down, or use Left/Right to pick a band and Up/Down to change it; the bars show ±12 dB, a band's row goes to ±36. Cancel or Esc takes back what you changed in the dialog.\nAutoload (Ctrl+L): choose the preset EasyEffects loads when sound plays through a device's port, such as headphones.\nDeleted presets go to the trash and can be restored from your file manager. Presetray only edits EasyEffects' own files; EasyEffects still does the sound.",
 		.Current_Tag          = "current",
 		.In_Preset_Tag        = "in this preset",
 		.Picker_Keys_Hint     = "Up/Down or a letter: choose · Enter: pick · Esc: cancel",
@@ -323,7 +323,7 @@ MESSAGES := [Lang][Msg]string {
 		.Devices_Failed       = "Couldn't list the devices (is pactl installed?).",
 		.Autoload_Keys_Hint   = "Up/Down: choose · Enter: pick a preset · Ctrl+Tab: Output/Input · Esc: back",
 		.Tray_More            = "More presets...",
-		.Tray_Open            = "Open effects_arch",
+		.Tray_Open            = "Open Presetray",
 		.Tray_Quit            = "Quit",
 		.Tray_Autostart       = "Start at login",
 		.Autostart_Failed     = "Couldn't change the login entry in ~/.config/autostart.",
@@ -455,7 +455,7 @@ MESSAGES := [Lang][Msg]string {
 		.Listening_Short      = "Sonando · Cancelar revierte",
 		.Help_Button          = "Ayuda",
 		.Help_Title           = "Ayuda",
-		.Help_Text            = "Preajustes: elige uno de la lista para ver sus efectos y pulsa Activar (o Intro) para cargarlo en EasyEffects. Los más usados están a un clic (Alt+1 a Alt+5). Pulsa un efecto o la curva del ecualizador para abrir sus ajustes en el editor. Efectos activos (Ctrl+B) apaga o enciende todos los efectos a la vez. Tab pasa de un control a otro y Ctrl+Tab entre Salida y Entrada. Un efecto tachado está apagado en ese preajuste.\nEditar (Ctrl+E): cambia el nombre de un preajuste; añade, quita, ordena y enciende o apaga sus efectos; ajusta sus valores. Aplicar y escuchar (Ctrl+Intro) te deja oír un cambio antes de guardarlo, y Cancelar deja el preajuste como estaba. Insert añade un efecto, Ctrl+Z deshace, Ctrl+S guarda.\nAjustes: arrastra un deslizador, pulsa Izq./Der. (Mayús para pasos grandes) o haz clic en el valor para escribirlo. La marca bajo un deslizador es el valor por defecto de EasyEffects; clic derecho en un ajuste (o Retroceso) para volver a él, o Ctrl+R para todo el efecto. El ecualizador muestra sus bandas como barras: arrastra una hacia arriba o abajo, o usa Izq./Der. para elegir banda y Arriba/Abajo para cambiarla; las barras muestran ±12 dB, la fila de una banda llega a ±36. Cancelar o Esc deshace lo que cambiaste en el diálogo.\nCarga automática (Ctrl+L): elige el preajuste que EasyEffects carga cuando el sonido sale por un puerto de un dispositivo, como los auriculares.\nLos preajustes eliminados van a la papelera y se pueden recuperar desde tu gestor de archivos. effects_arch solo edita los archivos de EasyEffects; el sonido lo sigue haciendo EasyEffects.",
+		.Help_Text            = "Preajustes: elige uno de la lista para ver sus efectos y pulsa Activar (o Intro) para cargarlo en EasyEffects. Los más usados están a un clic (Alt+1 a Alt+5). Pulsa un efecto o la curva del ecualizador para abrir sus ajustes en el editor. Efectos activos (Ctrl+B) apaga o enciende todos los efectos a la vez. Tab pasa de un control a otro y Ctrl+Tab entre Salida y Entrada. Un efecto tachado está apagado en ese preajuste.\nEditar (Ctrl+E): cambia el nombre de un preajuste; añade, quita, ordena y enciende o apaga sus efectos; ajusta sus valores. Aplicar y escuchar (Ctrl+Intro) te deja oír un cambio antes de guardarlo, y Cancelar deja el preajuste como estaba. Insert añade un efecto, Ctrl+Z deshace, Ctrl+S guarda.\nAjustes: arrastra un deslizador, pulsa Izq./Der. (Mayús para pasos grandes) o haz clic en el valor para escribirlo. La marca bajo un deslizador es el valor por defecto de EasyEffects; clic derecho en un ajuste (o Retroceso) para volver a él, o Ctrl+R para todo el efecto. El ecualizador muestra sus bandas como barras: arrastra una hacia arriba o abajo, o usa Izq./Der. para elegir banda y Arriba/Abajo para cambiarla; las barras muestran ±12 dB, la fila de una banda llega a ±36. Cancelar o Esc deshace lo que cambiaste en el diálogo.\nCarga automática (Ctrl+L): elige el preajuste que EasyEffects carga cuando el sonido sale por un puerto de un dispositivo, como los auriculares.\nLos preajustes eliminados van a la papelera y se pueden recuperar desde tu gestor de archivos. Presetray solo edita los archivos de EasyEffects; el sonido lo sigue haciendo EasyEffects.",
 		.Current_Tag          = "actual",
 		.In_Preset_Tag        = "en este preajuste",
 		.Picker_Keys_Hint     = "Arriba/Abajo o una letra: elegir · Intro: escoger · Esc: cancelar",
@@ -476,7 +476,7 @@ MESSAGES := [Lang][Msg]string {
 		.Devices_Failed       = "No se pudieron listar los dispositivos (¿está instalado pactl?).",
 		.Autoload_Keys_Hint   = "Arriba/Abajo: moverse · Intro: elegir preajuste · Ctrl+Tab: Salida/Entrada · Esc: volver",
 		.Tray_More            = "Más preajustes...",
-		.Tray_Open            = "Abrir effects_arch",
+		.Tray_Open            = "Abrir Presetray",
 		.Tray_Quit            = "Salir",
 		.Tray_Autostart       = "Iniciar con la sesión",
 		.Autostart_Failed     = "No se pudo cambiar la entrada de inicio en ~/.config/autostart.",
@@ -547,7 +547,7 @@ lang_from_locale :: proc(locale: string) -> Lang {
 @(private = "file")
 language_file :: proc() -> (dir, path: string, err: os.Error) {
 	config := os.user_config_dir(context.temp_allocator) or_return
-	dir = strings.concatenate({config, "/effects_arch"}, context.temp_allocator)
+	dir = strings.concatenate({config, "/presetray"}, context.temp_allocator)
 	return dir, strings.concatenate({dir, "/language"}, context.temp_allocator), nil
 }
 

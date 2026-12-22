@@ -1,8 +1,8 @@
-# effects_arch
+# Presetray
 
 A small Linux desktop app for managing your [EasyEffects](https://github.com/wwmm/easyeffects) presets: switch, create, edit and delete them without opening the EasyEffects window.
 
-EasyEffects stays the audio engine. effects_arch only reads and writes its preset files and talks to it through its command line, so everything you do here shows up in EasyEffects too.
+EasyEffects stays the audio engine. Presetray only reads and writes its preset files and talks to it through its command line, so everything you do here shows up in EasyEffects too.
 
 ## Features
 
@@ -31,14 +31,14 @@ To build it you only need the [Odin](https://odin-lang.org/) compiler. raylib sh
 ## Build and run
 
 ```sh
-odin build . -o:speed
-./effects_arch
+odin build . -o:speed -out:presetray
+./presetray
 ```
 
 Start it hidden in the tray (this is what "Start at login" uses):
 
 ```sh
-./effects_arch --tray
+./presetray --tray
 ```
 
 Run the tests:
@@ -49,7 +49,7 @@ odin test .
 
 ## Where your data lives
 
-effects_arch has no data format of its own. It uses EasyEffects' files:
+Presetray has no data format of its own. It uses EasyEffects' files:
 
 | What | Where |
 |---|---|
@@ -57,7 +57,7 @@ effects_arch has no data format of its own. It uses EasyEffects' files:
 | Input presets | `~/.local/share/easyeffects/input/` |
 | Autoload rules | `~/.local/share/easyeffects/autoload/{output,input}/` |
 
-Its only file of its own is your language choice, in `~/.config/effects_arch/language`.
+Its only file of its own is your language choice, in `~/.config/presetray/language`.
 
 ## Project layout
 
@@ -80,4 +80,4 @@ Its only file of its own is your language choice, in `~/.config/effects_arch/lan
 
 Copyright (C) 2026 LSyaRE
 
-effects_arch is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.
+Presetray is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.

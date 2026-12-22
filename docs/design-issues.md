@@ -124,7 +124,7 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 - [x] Most used shows "+N" for chips that don't fit. The on half of Output/Input is underlined, not only lighter. "No rule" in Autoload reads as a value, not a disabled button.
 - [x] Settings show units and a default tick under each slider; each effect has a one-line description.
 
-- [x] "Apply and listen" also keeps the original on disk (`~/.config/effects_arch/listening/`); if the app dies before Save or Cancel, the next start puts the preset back, unless it was changed since.
+- [x] "Apply and listen" also keeps the original on disk (`~/.config/presetray/listening/`); if the app dies before Save or Cancel, the next start puts the preset back, unless it was changed since.
 - [x] "Number of bands" is no longer a slider: it changed bands the editor can't show.
 - [x] The settings dialog has Cancel (and Esc), which takes back what changed in it; Done keeps it. Backspace resets the focused setting.
 - [x] An Undo button next to "+ Add effect". Insert alone opens Add effect (Ctrl+N stays "New preset").

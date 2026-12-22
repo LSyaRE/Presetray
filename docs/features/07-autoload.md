@@ -5,7 +5,7 @@ Screen: [Autoload](https://claude.ai/artifact/2Ep1P4EEiqfBx2G3F6qYri#artboard-Au
 ## Goal
 
 Load a preset automatically when a device connects: speakers → Musica, Bluetooth headphones → Bass.
-EasyEffects already does this; effects_arch only edits its rules.
+EasyEffects already does this; Presetray only edits its rules.
 
 ## What EasyEffects offers
 
@@ -49,7 +49,7 @@ EasyEffects already does this; effects_arch only edits its rules.
 
 ## Done when
 
-A rule made in effects_arch shows up in EasyEffects' own autoload screen, and plugging the device in
+A rule made in Presetray shows up in EasyEffects' own autoload screen, and plugging the device in
 loads the preset.
 
 ## Status

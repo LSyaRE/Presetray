@@ -40,7 +40,7 @@ or to silence the effects quickly, without changing the active preset.
 ## Done when
 
 The switch reflects EasyEffects' real state within 2 s, a click changes the sound immediately, and
-the state survives a restart of effects_arch.
+the state survives a restart of Presetray.
 
 ## Status
 

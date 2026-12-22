@@ -16,7 +16,7 @@ raylib draws a window; it has no system tray or native menus. Options, simplest 
    is on every desktop Linux). The panel draws the menu from a `com.canonical.dbusmenu` description we
    publish, so the menu looks native. Most work, no new runtime dependency.
 2. **A helper process** that owns the icon (e.g. a tiny Python + `pystray`/GTK script) and talks to
-   effects_arch over stdin/stdout. Faster to build, but adds a runtime dependency and breaks the
+   Presetray over stdin/stdout. Faster to build, but adds a runtime dependency and breaks the
    single-binary promise in PRODUCT.md.
 3. **`yad --notification`**: an external tool with a menu from the command line. Quickest, but an extra
    package the user must install.
@@ -36,7 +36,7 @@ Recommended: option 1, as a separate adapter (`tray.odin`) running its own event
 ## Menu contents (from the design)
 
 Output presets (✓ on the active, up to ~8 then "More presets…" opens the window), Input submenu,
-"Effects on" checkbox (01), "Open effects_arch", "Quit".
+"Effects on" checkbox (01), "Open Presetray", "Quit".
 
 ## Edge cases
 
@@ -75,7 +75,7 @@ Built on 2026-12-21 with option 1, no new runtime dependency:
 Also built, from the plan's edge cases:
 - Its own icon, `tray_icon` (four equalizer bars in the accent colour, sent as `IconPixmap` at 22 and
   44 px), so it isn't confused with EasyEffects' own tray icon, which also lists presets.
-- "Start at login" (a checkbox in the tray menu): writes `~/.config/autostart/effects_arch.desktop`,
+- "Start at login" (a checkbox in the tray menu): writes `~/.config/autostart/presetray.desktop`,
   which runs this binary with `--tray`; unchecking moves the file to the trash. `--tray` starts with
   the window hidden when there is a tray host.
 - Re-registers with the watcher when the panel restarts (a `NameOwnerChanged` filter).
@@ -85,7 +85,7 @@ Also built, from the plan's edge cases:
   updates the properties a new layout sends, so presets disabled while one loaded stayed disabled
   after the first click (found by watching the panel's D-Bus calls).
 - Closing the window resets GLFW's close flag (raylib has no call for it), otherwise the window would
-  hide again right after "Open effects_arch".
+  hide again right after "Open Presetray".
 
 Checked on KDE Plasma through D-Bus: the watcher lists the item, `GetLayout` returns the menu with the
 active preset checked, the input submenu and the effects checkbox, and an `Event` "clicked" on a preset

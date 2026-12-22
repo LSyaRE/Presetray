@@ -209,7 +209,7 @@ test_text_field_editing :: proc(t: ^testing.T) {
 @(test)
 test_write_new_file :: proc(t: ^testing.T) {
 	base, _ := os.temp_directory(context.temp_allocator)
-	dir, err := os.make_directory_temp(base, "effects_arch_test_*", context.temp_allocator)
+	dir, err := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
 	testing.expect_value(t, err, nil)
 	defer os.remove_all(dir)
 
@@ -566,7 +566,7 @@ test_tray_menu :: proc(t: ^testing.T) {
 @(test)
 test_recover_listen_backups :: proc(t: ^testing.T) {
 	base, _ := os.temp_directory(context.temp_allocator)
-	root, err := os.make_directory_temp(base, "effects_arch_test_*", context.temp_allocator)
+	root, err := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
 	testing.expect_value(t, err, nil)
 	defer os.remove_all(root)
 	presets := strings.concatenate({root, "/presets"}, context.temp_allocator)
@@ -656,4 +656,30 @@ test_eq_bands :: proc(t: ^testing.T) {
 	right := eq1["right"].(json.Object)
 	testing.expect_value(t, len(right), EQ_MAX_BANDS)
 	testing.expect_value(t, right["band1"].(json.Object)["gain"].(json.Float), -3.0)
+}
+
+@(test)
+test_migrate_config_dir :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	config, err := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	defer os.remove_all(config)
+	path :: proc(config, rel: string) -> string { return strings.concatenate({config, rel}, context.temp_allocator) }
+
+	migrate_config_dir(config) // nothing to move: no error, nothing made
+	testing.expect(t, !os.exists(path(config, "/presetray")))
+
+	_ = os.make_directory_all(path(config, "/effects_arch/listening/output"))
+	_ = os.write_entire_file(path(config, "/effects_arch/language"), "es")
+	migrate_config_dir(config)
+	testing.expect(t, !os.exists(path(config, "/effects_arch")))
+	testing.expect(t, os.exists(path(config, "/presetray/listening/output")))
+	data, _ := os.read_entire_file(path(config, "/presetray/language"), context.temp_allocator)
+	testing.expect_value(t, string(data), "es")
+
+	_ = os.make_directory_all(path(config, "/effects_arch"))
+	_ = os.write_entire_file(path(config, "/effects_arch/language"), "en")
+	migrate_config_dir(config) // presetray already there: left alone
+	data, _ = os.read_entire_file(path(config, "/presetray/language"), context.temp_allocator)
+	testing.expect_value(t, string(data), "es")
 }

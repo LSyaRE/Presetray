@@ -339,8 +339,8 @@ sni_handler :: proc "c" (conn: ^DBus_Connection, msg: ^DBus_Message, data: rawpt
 sni_put_property :: proc(it: ^DBus_Message_Iter, name: string) -> bool {
 	switch name {
 	case "Category":      dbus_put_variant(it, "ApplicationStatus")
-	case "Id":            dbus_put_variant(it, "effects_arch")
-	case "Title":         dbus_put_variant(it, "effects_arch")
+	case "Id":            dbus_put_variant(it, "presetray")
+	case "Title":         dbus_put_variant(it, "Presetray")
 	case "Status":        dbus_put_variant(it, "Active")
 	case "IconName":      dbus_put_variant(it, "") // empty, so the panel uses IconPixmap
 	case "IconPixmap":
@@ -357,7 +357,7 @@ sni_put_property :: proc(it: ^DBus_Message_Iter, name: string) -> bool {
 		s := dbus_open(&v, DBUS_TYPE_STRUCT)
 		dbus_put_string(&s, "")
 		put_pixmaps(&s)
-		dbus_put_string(&s, "effects_arch")
+		dbus_put_string(&s, "Presetray")
 		dbus_put_string(&s, "")
 		dbus_close(&v, &s)
 		dbus_close(it, &v)
@@ -572,7 +572,7 @@ autostart_path :: proc() -> (dir, path: string, ok: bool) {
 	config, err := os.user_config_dir(context.temp_allocator)
 	if err != nil do return
 	dir = strings.concatenate({config, "/autostart"}, context.temp_allocator)
-	return dir, strings.concatenate({dir, "/effects_arch.desktop"}, context.temp_allocator), true
+	return dir, strings.concatenate({dir, "/presetray.desktop"}, context.temp_allocator), true
 }
 
 autostart_enabled :: proc() -> bool {
@@ -591,6 +591,6 @@ set_autostart :: proc(on: bool) -> bool {
 	exe, err := os.read_link("/proc/self/exe", context.temp_allocator)
 	if err != nil do return false
 	if mk := os.make_directory_all(dir); mk != nil && mk != .Exist do return false
-	entry := fmt.tprintf("[Desktop Entry]\nType=Application\nName=effects_arch\nComment=EasyEffects presets in the system tray\nExec=\"%s\" --tray\nIcon=audio-card\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", exe)
+	entry := fmt.tprintf("[Desktop Entry]\nType=Application\nName=Presetray\nComment=EasyEffects presets in the system tray\nExec=\"%s\" --tray\nIcon=audio-card\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", exe)
 	return os.write_entire_file(path, transmute([]byte)entry) == nil
 }

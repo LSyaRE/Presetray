@@ -231,7 +231,7 @@ trash_autoload_rule :: proc(kind: Kind, device, route: string) -> bool {
 // so a crash, kill or logout before Save or Cancel can't leave the preset changed for good.
 listen_backup_dir :: proc(kind: Kind) -> (dir: string, err: os.Error) {
 	config := os.user_config_dir(context.temp_allocator) or_return
-	return strings.concatenate({config, "/effects_arch/listening/", KIND_NAME[kind]}, context.temp_allocator), nil
+	return strings.concatenate({config, "/presetray/listening/", KIND_NAME[kind]}, context.temp_allocator), nil
 }
 
 save_listen_backup :: proc(kind: Kind, name: string, data: []byte) -> os.Error {
