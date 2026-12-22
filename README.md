@@ -15,6 +15,8 @@ Presetray is a small, fast Linux app for managing your [EasyEffects](https://git
 
 EasyEffects stays the audio engine: Presetray only manages its presets.
 
+<p align="center"><img src="docs/screenshots/main.png" width="640" alt="Presetray's main screen: the active output preset, its effects and its equalizer curve"></p>
+
 ## Features
 
 - **Switch presets** for output (speakers, headphones) and input (microphone), and see which one is active.
@@ -30,6 +32,15 @@ EasyEffects stays the audio engine: Presetray only manages its presets.
 - English and Spanish interface.
 
 Your presets are never overwritten in place: files are written to a temporary file and then renamed, and if a preset changed on disk while you were editing it, the app asks before saving.
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screenshots/recommended.png" alt="The Recommended presets screen, with Add and Added for each preset"> | <img src="docs/screenshots/editor.png" alt="The preset editor: effects in processing order, with settings, on/off and reorder"> |
+| Recommended presets: add any of them, or all at once | The preset editor |
+| <img src="docs/screenshots/ask.png" alt="The one-time question: add the recommended presets?"> | |
+| Asked once, on the first start, if you already have presets | |
 
 ## Recommended presets
 
@@ -83,6 +94,12 @@ Start it hidden in the tray (this is what "Start at login" uses):
 
 ```sh
 ./presetray --tray
+```
+
+Remake the screenshots in `docs/screenshots/` (uses throwaway folders, never your presets):
+
+```sh
+tools/screenshots.sh
 ```
 
 Run the tests:

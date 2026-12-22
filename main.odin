@@ -15,6 +15,7 @@ import "core:slice"
 import "core:os"
 import "core:strings"
 import rl "vendor:raylib"
+import "vendor:raylib/rlgl"
 
 main :: proc() {
 	migrate_from_effects_arch()
@@ -39,6 +40,8 @@ main :: proc() {
 	autostart := autostart_enabled()
 	if tray == nil do set_status(&app, false, tr(.No_Tray))
 
+	shots_dir := arg_after("--screenshots") // the README's screenshots: see screenshot_step
+	frame := 0
 	// Quit was asked with unsaved edits: the discard dialog is up, and the app ends once the editor closes.
 	quit_pending := false
 
@@ -97,6 +100,10 @@ main :: proc() {
 			rl.BeginDrawing()
 			rl.ClearBackground(BG)
 			draw(app, &ui, fonts, &actions)
+			if shots_dir != "" {
+				if !screenshot_step(&app, &actions, shots_dir, frame) do break main_loop
+				frame += 1
+			}
 			rl.EndDrawing()
 		}
 
@@ -146,4 +153,41 @@ set_window_icon :: proc() {
 	pixels := make([]rl.Color, SIZE * SIZE, context.temp_allocator)
 	for c, i in logo_coverage(SIZE, context.temp_allocator) do pixels[i] = {ACCENT.r, ACCENT.g, ACCENT.b, u8(c * 255 + 0.5)}
 	rl.SetWindowIcon({data = raw_data(pixels), width = SIZE, height = SIZE, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8})
+}
+
+// The value after flag in the command line, or "".
+arg_after :: proc(flag: string) -> string {
+	args := os.args[1:]
+	for a, i in args do if a == flag && i + 1 < len(args) do return args[i + 1]
+	return ""
+}
+
+// --screenshots DIR: walks the screens the README shows, saving one PNG each into DIR, then quits.
+// tools/screenshots.sh runs it with throwaway data and config folders. Called between draw and
+// EndDrawing, while the frame is still in the back buffer.
+screenshot_step :: proc(app: ^App, actions: ^Actions, dir: string, frame: int) -> (keep_going: bool) {
+	STEP :: 90 // frames between shots: time for EasyEffects' state and the fonts to settle
+	save :: proc(dir, name: string) {
+		rlgl.DrawRenderBatchActive() // raylib draws in batches; the last one is still pending
+		img := rl.LoadImageFromScreen()
+		defer rl.UnloadImage(img)
+		rl.ExportImage(img, cstr(strings.concatenate({dir, "/", name}, context.temp_allocator)))
+	}
+	if frame % STEP != STEP - 1 do return true
+	switch frame / STEP {
+	case 0:
+		if app.ask_recommended do save(dir, "ask.png")
+		append(actions, Answer_Recommended{false})
+	case 1:
+		save(dir, "main.png")
+		append(actions, Open_Editor{})
+	case 2:
+		save(dir, "editor.png")
+		append(actions, Close_Editor{}, Open_Recommended{})
+	case 3:
+		save(dir, "recommended.png")
+	case:
+		return false
+	}
+	return true
 }
