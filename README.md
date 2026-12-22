@@ -72,7 +72,19 @@ They are plain EasyEffects preset files in [`presets/`](presets/): you can also 
 
 ## Install
 
-Download `presetray-linux-x86_64.tar.gz` from the [latest release](https://github.com/LSyaRE/Presetray/releases/latest), unpack it and run `./presetray`. Or build it from source (below).
+**Any distribution:** download `presetray-linux-x86_64.tar.gz` from the [latest release](https://github.com/LSyaRE/Presetray/releases/latest), unpack it and run `./presetray`. It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora, Arch…).
+
+**Arch Linux, CachyOS, EndeavourOS, Manjaro:** build the package from this repository, which also adds Presetray to your application menu:
+
+```sh
+git clone https://github.com/LSyaRE/Presetray
+cd Presetray/packaging/aur/presetray-bin
+makepkg -si
+```
+
+Remove it with `sudo pacman -R presetray-bin`. (It isn't in the AUR yet.)
+
+**From source:** see [Build and run](#build-and-run).
 
 ## Requirements
 
