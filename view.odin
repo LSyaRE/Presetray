@@ -320,13 +320,17 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	lang_w := measure(fonts.small, lang_label) + 28
 	help_w := measure(fonts.small, tr(.Help_Button)) + measure(fonts.small, "F1") + 40
 	rec_w := measure(fonts.small, tr(.Recommended_Button)) + 28
-	draw_footer(app, fonts, reserve = lang_w + help_w + rec_w + 24)
+	// A status explains what just happened (often why it failed): it keeps its room, and the
+	// occasional Recommended button steps aside until it clears.
+	status_w := measure(fonts.small, app.status) + 16 if app.status != "" else 0
+	show_rec := footer_has_room(w - 2 * PAD - lang_w - help_w - 16, status_w, rec_w)
+	draw_footer(app, fonts, reserve = lang_w + help_w + 16 + (rec_w + 8 if show_rec else 0))
 	if button(fonts.small, {w - PAD - lang_w, h - FOOTER_H + 10, lang_w, SIDE_H}, lang_label, enabled = !ui.open, focused = has_focus(ui^, .Language)) do append(out, Cycle_Language{})
 	if button(fonts.small, {w - PAD - lang_w - 8 - help_w, h - FOOTER_H + 10, help_w, SIDE_H}, tr(.Help_Button), enabled = !ui.open, shortcut = "F1", focused = has_focus(ui^, .Help)) {
 		ui.help_open, ui.help_scroll = true, 0
 	}
 	// Recommended presets are an occasional errand too: a quiet footer button, the header has no room at 560 px.
-	if button(fonts.small, {w - PAD - lang_w - 8 - help_w - 8 - rec_w, h - FOOTER_H + 10, rec_w, SIDE_H}, tr(.Recommended_Button), enabled = !ui.open, focused = has_focus(ui^, .Recommended)) do append(out, Open_Recommended{})
+	if show_rec && button(fonts.small, {w - PAD - lang_w - 8 - help_w - 8 - rec_w, h - FOOTER_H + 10, rec_w, SIDE_H}, tr(.Recommended_Button), enabled = !ui.open, focused = has_focus(ui^, .Recommended)) do append(out, Open_Recommended{})
 	input_blocked = false
 	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
 	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
@@ -864,6 +868,11 @@ draw_dropdown :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 }
 
 // Last action result, or the keyboard hint. `reserve` leaves room on the right for a button.
+// Whether a footer button of button_w fits beside a status of status_w (0: no status) in free_w.
+footer_has_room :: proc(free_w, status_w, button_w: f32) -> bool {
+	return status_w + 8 + button_w <= free_w
+}
+
 draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0, hide_status := false) {
 	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	rl.DrawLineV({PAD, h - FOOTER_H}, {w - PAD, h - FOOTER_H}, DIVIDER)

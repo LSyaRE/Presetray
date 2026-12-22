@@ -494,16 +494,16 @@ update :: proc(app: ^App, action: Action) {
 		if !app.ask_recommended do return
 		app.ask_recommended = false
 		if a.add {
-			total := 0
+			dirs: [Kind]string
 			for kind in Kind {
-				n, err := add_recommended(kind, missing_recommended(kind, app.presets[kind]), app.presets[kind])
-				total += n
+				dir, err := preset_dir(kind)
 				if err != nil {
-					report_added(app, total, err)
+					report_added(app, 0, err)
 					break
 				}
+				dirs[kind] = dir
 			}
-			if total > 0 && app.status == "" do report_added(app, total, nil)
+			if dirs[.Output] != "" && dirs[.Input] != "" do add_missing_recommended(app, dirs)
 		}
 		if err := mark_recommended_asked(); err != nil do set_status(app, true, tr(.Recommended_Flag_Error), os.error_string(err))
 	case Open_Autoload:
@@ -605,6 +605,20 @@ start_recommended :: proc(app: ^App) {
 	if !asked && !ask {
 		if err := mark_recommended_asked(); err != nil do set_status(app, true, tr(.Recommended_Flag_Error), os.error_string(err))
 	}
+}
+
+// Adds every recommended preset each kind is missing, into dirs (the preset folders; tests pass
+// temporary ones), and reports the result.
+add_missing_recommended :: proc(app: ^App, dirs: [Kind]string) {
+	total := 0
+	err: os.Error
+	for kind in Kind {
+		n: int
+		n, err = add_recommended_to(dirs[kind], kind, missing_recommended(kind, app.presets[kind]), app.presets[kind])
+		total += n
+		if err != nil do break
+	}
+	if total > 0 || err != nil do report_added(app, total, err) // always a fresh line: an older status would mislead
 }
 
 // After adding recommended presets: the new files show at once, and the status says how many.

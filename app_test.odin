@@ -803,3 +803,26 @@ test_recommended_dialog_blocks_main_actions :: proc(t: ^testing.T) {
 	update(&app, Ask_Name{.New})
 	testing.expect_value(t, app.name_dialog, Name_Dialog.None)
 }
+
+@(test)
+test_footer_has_room :: proc(t: ^testing.T) {
+	testing.expect(t, footer_has_room(310, 0, 107)) // no status: the button shows
+	testing.expect(t, !footer_has_room(300, 211, 107)) // a status that wouldn't fit beside it wins
+	testing.expect(t, footer_has_room(500, 211, 107)) // a wide window has room for both
+}
+
+@(test)
+test_add_missing_recommended_reports :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	root, _ := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
+	defer os.remove_all(root)
+	dirs := [Kind]string{.Output = strings.concatenate({root, "/output"}, context.temp_allocator), .Input = strings.concatenate({root, "/input"}, context.temp_allocator)}
+	app: App
+	defer for kind in Kind do delete(app.presets[kind])
+	set_status(&app, false, "Added Presetray's recommended presets") // what the first start said a moment ago
+	add_missing_recommended(&app, dirs)
+	want := len(RECOMMENDED_LIST[.Output]) + len(RECOMMENDED_LIST[.Input])
+	// A fresh report with the count, not the old line (checked without the words: other tests switch the language).
+	testing.expect(t, app.status != "Added Presetray's recommended presets" && strings.contains(app.status, fmt.tprint(want)))
+	testing.expect(t, !app.status_error)
+}
