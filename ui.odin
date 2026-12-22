@@ -55,7 +55,7 @@ text :: proc(font: rl.Font, s: string, pos: rl.Vector2, color: rl.Color) {
 }
 
 // shortcut: fonts are rasterized at 1x pixel sizes, so HiDPI screens get them scaled; load at GetWindowScaleDPI() when that matters.
-// shortcut: glyphs come from the preset names at startup; a new preset with new characters needs a restart, reload fonts on refresh if that matters.
+// shortcut: glyphs outside the ranges below come from the preset names at startup; a new name in another script (CJK, ...) needs a restart, reload fonts on refresh if that matters.
 load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 	// Use the desktop's own sans-serif face; fall back to raylib's built-in font.
 	state, stdout, _, err := os.process_exec({command = {"fc-match", "-f", "%{file}", "sans-serif"}}, context.temp_allocator)
@@ -70,9 +70,16 @@ load_fonts :: proc(presets: [Kind][]string) -> Fonts {
 	codepoints := make([dynamic]rune, context.temp_allocator)
 	for c in rune(32) ..< 127 do append(&codepoints, c)
 	for c in rune(160) ..< 256 do append(&codepoints, c)
+	// Latin Extended-A/B, Greek, Cyrillic and common punctuation (– — ‘ ’ “ ” … € −): names and device
+	// descriptions in most European languages, typed after startup too.
+	for c in rune(0x100) ..< 0x250 do append(&codepoints, c)
+	for c in rune(0x370) ..< 0x500 do append(&codepoints, c)
+	for c in rune(0x2010) ..< 0x2028 do append(&codepoints, c)
+	append(&codepoints, 0x20AC, 0x2212)
 	seen := make(map[rune]bool, context.temp_allocator)
 	for list in presets do for name in list do for c in name {
-		if c >= 256 && !seen[c] {
+		loaded := c < 0x250 || (c >= 0x370 && c < 0x500) || (c >= 0x2010 && c < 0x2028) || c == 0x20AC || c == 0x2212
+		if !loaded && !seen[c] {
 			seen[c] = true
 			append(&codepoints, c)
 		}

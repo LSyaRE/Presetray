@@ -178,6 +178,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	if editor_dirty(e) || e.listened {
 		label, color := tr(.Unsaved), MUTED
 		if e.listened do label, color = tr(.Listening_Short), ACCENT
+		if listen_behind(e) do label, color = tr(.Listen_Pending_Short), MUTED // not green: what plays is behind
 		room := cancel_r.x - 16 - (undo_r.x + undo_r.width + 24)
 		label = fit(fonts.small, label, max(room, 0))
 		lx := cancel_r.x - 16 - measure(fonts.small, label)
@@ -346,9 +347,10 @@ settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	// On the chart: Left/Right pick a band, Up/Down raise or lower it, as the bars stand.
 	if ui.settings_button == EQ_CHART && !ctrl_down() {
 		key :: proc(k: rl.KeyboardKey) -> bool {return rl.IsKeyPressed(k) || rl.IsKeyPressedRepeat(k)}
-		ui.param_focus = clamp(ui.param_focus, 0, bands - 1)
-		if key(.RIGHT) do ui.param_focus = min(ui.param_focus + 1, bands - 1)
-		if key(.LEFT) do ui.param_focus = max(ui.param_focus - 1, 0)
+		first := len(params) - bands // band rows follow the effect's own settings
+		ui.param_focus = clamp(ui.param_focus, first, first + bands - 1)
+		if key(.RIGHT) do ui.param_focus = min(ui.param_focus + 1, first + bands - 1)
+		if key(.LEFT) do ui.param_focus = max(ui.param_focus - 1, first)
 		if key(.RIGHT) || key(.LEFT) do ui.scroll_to_focus = true // its row comes into view
 		p := params[ui.param_focus]
 		value := param_value(app.editor, effect.key, p)
@@ -457,7 +459,12 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	hint_h := text_wrapped(fonts.small, about, {}, box_w - 48, MUTED, draw = false) + 10
 	keys_h := f32(fonts.small.baseSize) * 1.4 + 10
 	content_h: f32
-	for p in params do content_h += p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
+	// A band is a compact row (name and value): the chart above is its slider.
+	row_height :: proc(p: Effect_Param) -> f32 {
+		if _, is_band := eq_band(p.effect, p.key); is_band do return 34
+		return p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
+	}
+	for p in params do content_h += row_height(p)
 	list_h := clamp(h - 2 * PAD - 24 - title_h - hint_h - chart_h - keys_h - 20 - 36 - 24, 60, min(content_h, 420))
 	box := dialog_box(title_h + hint_h + chart_h + list_h + keys_h, box_w)
 	x := box.x + 24
@@ -467,7 +474,7 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		chart := rl.Rectangle{x, box.y + 24 + title_h + hint_h, box.width - 48, curve_h}
 		if n, ok := draw_eq_curve(app, ui, fonts, chart, effect.key, bands > 0, out); ok {
 			if ui.param_edit != n do commit_param_edit(app, ui, out)
-			ui.param_focus = n // the band's row follows the chart
+			ui.param_focus = len(params) - bands + n // the band's row follows the chart
 			ui.settings_button = EQ_CHART
 			ui.scroll_to_focus = true
 		}
@@ -479,11 +486,11 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	focus_y: f32
 	for p, i in params {
 		if i == ui.param_focus do break
-		focus_y += p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H
+		focus_y += row_height(p)
 	}
 	if len(params) > 0 && (ui.scroll_to_focus || rl.IsKeyPressed(.UP) || rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.UP) || rl.IsKeyPressedRepeat(.DOWN)) {
 		ui.scroll_to_focus = false
-		focus_h := f32(params[min(ui.param_focus, len(params) - 1)].type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H)
+		focus_h := row_height(params[min(ui.param_focus, len(params) - 1)])
 		if focus_y < ui.settings_scroll do ui.settings_scroll = focus_y
 		if focus_y + focus_h > ui.settings_scroll + list_h do ui.settings_scroll = focus_y + focus_h - list_h
 	}
@@ -495,7 +502,7 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	rl.BeginScissorMode(i32(list.x - 10), i32(list.y), i32(list.width + 20), i32(list.height))
 	y := list.y - ui.settings_scroll
 	for p, i in params {
-		row_h := f32(p.type == .Bool ? BOOL_ROW_H : SLIDER_ROW_H)
+		row_h := row_height(p)
 		defer y += row_h
 		if y + row_h < list.y || y > list.y + list.height do continue
 		// Only rows fully in view take the mouse.
@@ -542,6 +549,7 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 				field_set(&ui.param_field, format_param(p, value))
 			}
 		}
+		if _, is_band := eq_band(p.effect, p.key); is_band do continue // the chart is its slider
 		// A tick under the track marks EasyEffects' default, so the way back is visible.
 		track := rl.Rectangle{x + 8, y + 36, row_w - 16, 12}
 		dx := track.x + track.width * f32(clamp((p.default - p.min) / (p.max - p.min), 0, 1))
@@ -563,6 +571,8 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	note, note_color := hint, MUTED
 	switch {
 	case app.status != "":       note, note_color = app.status, app.status_error ? ERROR : TEXT
+	case listen_behind(app.editor):
+		note = tr(app.running ? .Listen_Pending : .Listen_Needs_Engine) // honest: the last change isn't playing yet
 	case app.editor.listened:    note, note_color = tr(.Listening_Note), ACCENT
 	case !app.running:                         note = tr(.Listen_Needs_Engine)
 	}
@@ -611,8 +621,15 @@ setting_label :: proc(e: Editor, effect_key: string, p: Effect_Param) -> string 
 }
 
 format_frequency :: proc(hz: f64) -> string {
-	if hz >= 1000 do return fmt.tprintf("%.1f kHz", hz / 1000)
+	if hz >= 1000 do return localize_decimal(fmt.tprintf("%.1f kHz", hz / 1000))
 	return fmt.tprintf("%.0f Hz", hz)
+}
+
+// Spanish writes a decimal comma ("6,5"); parse_param_input takes either back.
+localize_decimal :: proc(s: string) -> string {
+	if language != .Spanish do return s
+	out, _ := strings.replace_all(s, ".", ",", context.temp_allocator)
+	return out
 }
 
 // Settings_button's value for the equalizer chart, and its keyboard steps in dB.
@@ -658,7 +675,8 @@ draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_k
 	shown := -1
 	hovered := rl.CheckCollisionPointRec(m, r)
 	if hovered do shown = band_at(m.x, area.x, col, count)
-	if editable && (focused_chart || ui.param_focus < count) && !hovered do shown = clamp(ui.param_focus, 0, count - 1)
+	first := len(editor_params(app.editor, effect_key)) - count // band rows follow the effect's own settings
+	if editable && ui.param_focus >= first && !hovered do shown = clamp(ui.param_focus - first, 0, count - 1)
 	if ui.eq_drag_band >= 0 do shown = ui.eq_drag_band
 
 	for p, n in bands {
@@ -687,7 +705,7 @@ draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_k
 	text(fonts.small, high, {area.x + area.width - measure(fonts.small, high), ly}, MUTED)
 	middle, middle_color := format_frequency(eq_band_frequency(app.editor, effect_key, count / 2)), MUTED
 	if shown >= 0 {
-		middle = fmt.tprintf("%s · %+.1f dB", setting_label(app.editor, effect_key, bands[shown]), param_value(app.editor, effect_key, bands[shown]))
+		middle = fmt.tprintf("%s · %s dB", setting_label(app.editor, effect_key, bands[shown]), localize_decimal(fmt.tprintf("%+.1f", param_value(app.editor, effect_key, bands[shown]))))
 		middle_color = TEXT
 	}
 	text(fonts.small, middle, {area.x + (area.width - measure(fonts.small, middle)) / 2, ly}, middle_color)
@@ -762,7 +780,7 @@ format_param :: proc(p: Effect_Param, v: f64) -> string {
 	if p.type != .Float do return fmt.tprintf("%d", int(math.round(v)))
 	decimals := clamp(-int(math.log10(param_step(p))), 0, 3)
 	for decimals < 3 && math.abs(v * math.pow(10, f64(decimals)) - math.round(v * math.pow(10, f64(decimals)))) > 1e-6 do decimals += 1
-	return fmt.tprintf("%.*f", decimals, v)
+	return localize_decimal(fmt.tprintf("%.*f", decimals, v))
 }
 
 // Every effect EasyEffects can load, sorted by the name shown, with those names (temp allocated).

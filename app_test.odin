@@ -407,11 +407,16 @@ test_param_input_and_key_step :: proc(t: ^testing.T) {
 	testing.expect_value(t, key_step(laxity), 1)
 	band, _ := param_info("equalizer", "band0-gain") // -36..36 dB
 	testing.expect_value(t, key_step(band), 1) // a round step, not 0.7
-	// What is shown is what is saved: a typed 6.5 on a whole-dB grid shows as 6.5, not 6.
-	testing.expect_value(t, format_param(amount, 6.5), "6.5")
-	testing.expect_value(t, format_param(amount, 6), "6")
-	testing.expect_value(t, format_param(harmonics, 8.5), "8.50")
-	testing.expect_value(t, format_param(laxity, 15), "15")
+	// What is shown is what is saved: a typed 6.5 on a whole-dB grid shows as 6.5, not 6. (Read with a
+	// point either way: other tests switch the language, and Spanish shows a comma.)
+	shown :: proc(p: Effect_Param, v: f64) -> string {
+		out, _ := strings.replace_all(format_param(p, v), ",", ".", context.temp_allocator)
+		return out
+	}
+	testing.expect_value(t, shown(amount, 6.5), "6.5")
+	testing.expect_value(t, shown(amount, 6), "6")
+	testing.expect_value(t, shown(harmonics, 8.5), "8.50")
+	testing.expect_value(t, shown(laxity, 15), "15")
 }
 
 @(test)
@@ -452,6 +457,18 @@ test_set_param :: proc(t: ^testing.T) {
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 0.0) // EasyEffects' default
 	update(&app, Undo_Editor{})
 	testing.expect_value(t, param_value(app.editor, "bass_enhancer#0", amount), 6.0)
+
+	// After listening, every later change counts, even one merged into the same undo step (a drag), so
+	// the editor can tell that what plays is behind.
+	app.editor.listened = true
+	app.editor.heard_changes = app.editor.changes
+	testing.expect(t, !listen_behind(app.editor))
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 7})
+	testing.expect(t, listen_behind(app.editor))
+	app.editor.heard_changes = app.editor.changes
+	update(&app, Set_Param{"bass_enhancer#0", "amount", 8}) // same setting: no new undo step
+	testing.expect(t, listen_behind(app.editor))
+	app.editor.listened = false
 
 	// Cancel in the settings dialog takes back only what changed in it, even on a setting changed
 	// just before it opened (that drag must not merge with the one in the dialog).
@@ -597,11 +614,14 @@ test_eq_bands :: proc(t: ^testing.T) {
 	testing.expect_value(t, curve[0], Eq_Band{100, 1.5})
 	testing.expect_value(t, curve[1].frequency, EQ_BAND_FREQUENCIES[1]) // not in the file: default
 	testing.expect_value(t, len(eq_curve(values, "equalizer#1", context.temp_allocator)), EQ_MAX_BANDS)
-	testing.expect_value(t, editor_params(e, "equalizer#0")[0].key, "band0-gain") // bands first, under the chart
+	testing.expect_value(t, editor_params(e, "equalizer#0")[len(effect_params("equalizer"))].key, "band0-gain") // after its own settings
 	// Split channels: no band rows, so one gain can't overwrite the right channel's curve.
 	values["equalizer#0/split-channels"] = 1
 	testing.expect_value(t, len(editor_params(e, "equalizer#0")), len(effect_params("equalizer")))
 	testing.expect_value(t, eq_band_count(e, "equalizer#0"), 3) // the chart still shows them
+	e.changed = make(map[string]f64, context.temp_allocator)
+	e.changed["equalizer#0/split-channels"] = 0 // switched off in this edit: still locked until reopened
+	testing.expect_value(t, len(editor_params(e, "equalizer#0")), len(effect_params("equalizer")))
 	values["equalizer#0/split-channels"] = 0
 	testing.expect_value(t, eq_band_frequency(e, "equalizer#1", 0), EQ_BAND_FREQUENCIES[0]) // not in the file: default
 	_, unknown := param_info("equalizer", "band32-gain")

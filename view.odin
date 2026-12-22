@@ -627,7 +627,7 @@ draw_preset_curve :: proc(app: App, fonts: Fonts, y: f32) {
 	bottom := f32(rl.GetScreenHeight()) - FOOTER_H - 16 - f32(fonts.small.baseSize) - 4
 	height := min(bottom - y - label_h, 110)
 	if height < 48 do return
-	title := tr(.Equalizer_Curve) if entry.eq_on else tr(.Equalizer_Curve_Off)
+	title := fmt.tprintf("%s · ±12 dB", tr(.Equalizer_Curve) if entry.eq_on else tr(.Equalizer_Curve_Off)) // the scale of the bars
 	text(fonts.small, title, {PAD, y}, MUTED)
 	r := rl.Rectangle{PAD, y + label_h, select_rect().width, height}
 	rl.DrawRectangleRounded(r, 6 / r.height, 6, FIELD)

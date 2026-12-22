@@ -139,6 +139,8 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 
 - [x] After review 8 (31/40): the window opens at 760x600, so the equalizer gets its full chart and four rows; the main screen shows the selected preset's equalizer curve in what was empty space; the read-only chart (split channels) is dimmed, says "Read-only" and explains itself on click; the settings key hint is short enough to show; "Done" is "Keep" (kept in the editor, not saved); "Reload from disk" replaces the slangy label; Tab reaches the Most used chips (Left/Right, Enter) and the editor's Undo.
 
+- [x] After review 9 (29/40): after Apply and listen, later changes play too (written and loaded 0.4 s after changes pause), and the editor says "Updating what plays..." instead of a green "Playing" that was no longer true; switching Split channels off in the dialog no longer unlocks the bands (the file's value decides), so the right channel can't be overwritten; the equalizer's own gains come first and the bands are compact rows (the chart is their slider); Spanish shows decimal commas everywhere; Latin Extended, Greek, Cyrillic and punctuation glyphs are always loaded; the main-screen curve says its scale (±12 dB).
+
 ## Still open
 
 - A three-button conflict dialog (Back to editing / Reload / Save as a copy).

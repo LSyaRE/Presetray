@@ -73,6 +73,9 @@ Editor :: struct {
 	settings_mark:   int, // len(history) when the settings dialog opened
 	backup:          []byte, // owned; the file as opened, to undo "Apply and listen" on Cancel
 	listened:        bool, // "Apply and listen" wrote the file and loaded it
+	changes:         int, // counts every change, so "what's playing" can tell it is behind
+	heard_changes:   int, // `changes` when the file was last written for listening
+	changed_at:      f64, // app.now at the last change: playback follows once changes pause
 	prev_active:     string, // owned; what EasyEffects had loaded before the first listen, loaded again on Cancel
 }
 
@@ -470,7 +473,19 @@ tick :: proc(app: ^App, now: f64) {
 	}
 	check_start(app)
 	check_activation(app)
+	// Once a change has been heard, later ones follow it: written and loaded again a moment after the
+	// last change, so tweaking a band can be heard without pressing Apply and listen each time.
+	if e := &app.editor; app.screen == .Editor && e.listened && listen_behind(e^) && app.now - e.changed_at > LISTEN_FOLLOW_SECONDS {
+		if app.running && app.job == nil && !e.conflict && !e.confirm_discard do listen_editor(app)
+	}
 	if app.status != "" && !app.status_error && app.now - app.status_time > STATUS_SECONDS do app.status = ""
+}
+
+LISTEN_FOLLOW_SECONDS :: 0.4
+
+// Whether the edit has changed since it was last written for listening: what plays is behind.
+listen_behind :: proc(e: Editor) -> bool {
+	return e.listened && e.changes != e.heard_changes
 }
 
 set_status :: proc(app: ^App, is_error: bool, format: string, args: ..any) {
@@ -666,8 +681,9 @@ free_autoload :: proc(app: ^App) {
 }
 
 // The value shown for a setting: changed here, else in the file, else EasyEffects' default.
-// The settings the editor offers for an effect. An equalizer's band gains come first, one per band, as
-// many as the preset has, right under its chart; then its own settings (temp allocated). With split
+// The settings the editor offers for an effect: its own, then for an equalizer one gain per band, as
+// many as the preset has (temp allocated). The chart above the list edits the bands directly, so the
+// equalizer's own gains come first and aren't pushed down by ten band rows. With split
 // channels the bands aren't offered: the chart shows the left channel only, and writing one gain to
 // both would lose the right channel's curve.
 editor_params :: proc(e: Editor, effect_key: string) -> []Effect_Param {
@@ -676,8 +692,8 @@ editor_params :: proc(e: Editor, effect_key: string) -> []Effect_Param {
 	if id != "equalizer" || !eq_bands_editable(e, effect_key) do return own
 	bands := eq_band_params(eq_band_count(e, effect_key))
 	out := make([]Effect_Param, len(own) + len(bands), context.temp_allocator)
-	copy(out, bands)
-	copy(out[len(bands):], own)
+	copy(out, own)
+	copy(out[len(own):], bands)
 	return out
 }
 
@@ -686,9 +702,10 @@ eq_band_count :: proc(e: Editor, effect_key: string) -> int {
 	return EQ_MAX_BANDS // EasyEffects' default
 }
 
+// From the file as opened, not the working copy: switching Split channels off here must not unlock the
+// bands, or one gain would overwrite the right channel's own curve.
 eq_bands_editable :: proc(e: Editor, effect_key: string) -> bool {
-	split, _ := param_info("equalizer", "split-channels")
-	return param_value(e, effect_key, split) == 0
+	return e.values[fmt.tprintf("%s/split-channels", effect_key)] == 0
 }
 
 // A band's frequency in Hz: from the preset, or EasyEffects' default for that band.
@@ -826,6 +843,7 @@ listen_editor :: proc(app: ^App) {
 	}
 	e.mtime, _ = preset_mtime(e.kind, e.name)
 	save_listen_backup(e.kind, e.name, e.backup) // again, so it is newer than the preset (see recover_listen_backups)
+	e.heard_changes = e.changes
 	if !e.listened {
 		e.listened = true
 		e.prev_active = strings.clone(app.active[e.kind])
@@ -916,6 +934,10 @@ set_param :: proc(app: ^App, effect_key, param: string, value_in: f64) {
 remember_change :: proc(app: ^App, action: Action) {
 	sig: string
 	#partial switch a in action {
+	case Undo_Editor:
+		app.editor.changes += 1
+		app.editor.changed_at = app.now
+		return
 	case Toggle_Effect, Move_Effect, Add_Effect, Remove_Effect, Reset_Effect:
 		sig = "" // always a step of its own
 	case Set_Param:
@@ -924,6 +946,8 @@ remember_change :: proc(app: ^App, action: Action) {
 		return
 	}
 	e := &app.editor
+	e.changes += 1
+	e.changed_at = app.now
 	if sig != "" && sig == e.last_change do return
 	delete(e.last_change)
 	e.last_change = strings.clone(sig)
