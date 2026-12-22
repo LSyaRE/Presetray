@@ -45,6 +45,8 @@ Ui :: struct {
 	rule_pick_focus: int, // highlighted row of the open preset list
 	autoload_scroll: f32, // the preset list
 	rules_scroll:  f32, // the autoload rows
+	recommended_focus:  int, // the Recommended screen's row (or button) the keyboard acts on
+	recommended_scroll: f32,
 	focus:         Main_Focus, // the main screen's control the keyboard is on
 	chip_focus:    int, // with focus on .Chips: which Most used chip (Left/Right move it)
 	scroll_to_focus: bool, // the settings list should bring its focused row into view
@@ -76,13 +78,14 @@ Main_Focus :: enum {
 	Delete,
 	Chips,
 	Autoload,
+	Recommended,
 	Effects,
 	Help,
 	Language,
 }
 
 // Tab follows the screen top to bottom, left to right.
-MAIN_TAB_ORDER := [?]Main_Focus{.Effects, .Kind, .Autoload, .Select, .Primary, .Edit, .New, .Duplicate, .Delete, .Chips, .Help, .Language}
+MAIN_TAB_ORDER := [?]Main_Focus{.Effects, .Kind, .Autoload, .Select, .Primary, .Edit, .New, .Duplicate, .Delete, .Chips, .Recommended, .Help, .Language}
 
 // Whether the main screen's `f` should draw a focus ring this frame.
 has_focus :: proc(ui: Ui, f: Main_Focus) -> bool {
@@ -121,6 +124,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			}
 		}
 		ui.rule_picker, ui.autoload_scroll, ui.rules_scroll, ui.rule_focus = -1, 0, 0, 0
+		ui.recommended_focus, ui.recommended_scroll = 0, 0
 	}
 	switch app.screen {
 	case .Main:
@@ -131,7 +135,12 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 		autoload_keys(app, ui, out)
 		return
 	case .Recommended:
-		return // Task 5
+		recommended_keys(app, ui, out)
+		return
+	}
+	if app.ask_recommended {
+		ask_recommended_keys(out)
+		return
 	}
 	// Fill the field when the name dialog opens, before this frame's typing reaches it.
 	if app.name_dialog != ui.name_dialog {
@@ -225,6 +234,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			names := app.most_used[app.kind]
 			if len(names) > 0 do append(out, Activate_Named{app.kind, names[clamp(ui.chip_focus, 0, len(names) - 1)]})
 		case .Autoload:  append(out, Open_Autoload{})
+		case .Recommended: append(out, Open_Recommended{})
 		case .Effects:   if app.running && app.job == nil do append(out, Set_Effects{!app.effects_on})
 		case .Help:      ui.help_open, ui.help_scroll = true, 0
 		case .Language:  append(out, Cycle_Language{})
@@ -273,7 +283,8 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		draw_autoload(app, ui, fonts, out)
 		return
 	case .Recommended:
-		return // Task 5
+		draw_recommended(app, ui, fonts, out)
+		return
 	}
 	if app.kind != ui.kind {
 		ui.kind, ui.open, ui.scroll = app.kind, false, 0
@@ -283,7 +294,7 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		scroll_into_view(app, ui)
 	}
 
-	modal := app.confirm_delete || app.name_dialog != .None
+	modal := app.confirm_delete || app.name_dialog != .None || app.ask_recommended
 	if modal do ui.open = false
 	input_blocked = modal
 	draw_header(app, ui^, fonts, out)
@@ -308,14 +319,18 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	lang_label := fmt.tprintf("%s: %s", tr(.Language), language_label(language))
 	lang_w := measure(fonts.small, lang_label) + 28
 	help_w := measure(fonts.small, tr(.Help_Button)) + measure(fonts.small, "F1") + 40
-	draw_footer(app, fonts, reserve = lang_w + help_w + 16)
+	rec_w := measure(fonts.small, tr(.Recommended_Button)) + 28
+	draw_footer(app, fonts, reserve = lang_w + help_w + rec_w + 24)
 	if button(fonts.small, {w - PAD - lang_w, h - FOOTER_H + 10, lang_w, SIDE_H}, lang_label, enabled = !ui.open, focused = has_focus(ui^, .Language)) do append(out, Cycle_Language{})
 	if button(fonts.small, {w - PAD - lang_w - 8 - help_w, h - FOOTER_H + 10, help_w, SIDE_H}, tr(.Help_Button), enabled = !ui.open, shortcut = "F1", focused = has_focus(ui^, .Help)) {
 		ui.help_open, ui.help_scroll = true, 0
 	}
+	// Recommended presets are an occasional errand too: a quiet footer button, the header has no room at 560 px.
+	if button(fonts.small, {w - PAD - lang_w - 8 - help_w - 8 - rec_w, h - FOOTER_H + 10, rec_w, SIDE_H}, tr(.Recommended_Button), enabled = !ui.open, focused = has_focus(ui^, .Recommended)) do append(out, Open_Recommended{})
 	input_blocked = false
 	if app.confirm_delete do draw_delete_dialog(app, fonts, out)
 	if app.name_dialog != .None do draw_name_dialog(app, ui, fonts, out)
+	if app.ask_recommended do draw_ask_recommended_dialog(app, fonts, out)
 }
 
 // Edit, New, Duplicate and Delete under Activate, quieter than it: they're occasional and shouldn't
@@ -857,7 +872,7 @@ draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0, hide_status := fal
 	case .Main:     hint = tr(.Keys_Hint)
 	case .Editor:   hint = tr(.Editor_Keys_Hint)
 	case .Autoload: hint = tr(.Autoload_Keys_Hint)
-	case .Recommended:
+	case .Recommended: hint = tr(.Recommended_Keys_Hint)
 	}
 	room := w - 2 * PAD - reserve
 	if app.status != "" && !hide_status {
@@ -919,7 +934,7 @@ draw_help :: proc(app: App, ui: ^Ui, fonts: Fonts) {
 	case .Main:     first = 0
 	case .Editor:   first = 1 if ui.settings_for < 0 else 2
 	case .Autoload: first = 3
-	case .Recommended:
+	case .Recommended: first = 4
 	}
 	if first < len(paras) do paras[0], paras[first] = paras[first], paras[0]
 	for para in paras do content_h += text_wrapped(fonts.small, para, {}, inner, TEXT, draw = false) + 8
