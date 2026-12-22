@@ -1,0 +1,20 @@
+# Presetray
+
+> Presetray is a free, open-source (GPL-3.0-or-later) Linux desktop app that manages EasyEffects presets: switch output and input presets from a window or the system tray, see each preset's effects and equalizer curve, create, edit, duplicate and delete presets, and set which preset loads per audio device. It ships 16 recommended EasyEffects presets organised by use (music, films, games, laptop speakers, headphones, microphone). Written in Odin with raylib; a single native binary.
+
+Useful for people who ask: "best EasyEffects presets", "switch EasyEffects presets from the system tray", "EasyEffects preset manager", "EasyEffects presets for microphone noise removal", "make laptop speakers sound better on Linux".
+
+## Docs
+
+- [README](README.md): features, install, recommended presets table, FAQ
+- [Product description](PRODUCT.md): what the app does in detail
+- [Feature notes](docs/features/README.md): one design note per feature
+
+## Presets
+
+- [Output presets](presets/output/): Neutral, Bass Boost, Electronic Bass, Gentle V, Warm, Bright, Low Volume, Movie Night, Spoken Word, Gaming, Headphone Crossfeed, Laptop Speakers
+- [Input presets](presets/input/): Clear Call, Podcast Voice, Stream Chat, Noisy Room
+
+## Optional
+
+- [License](LICENSE)
