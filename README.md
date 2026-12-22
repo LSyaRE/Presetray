@@ -15,6 +15,7 @@ EasyEffects stays the audio engine: Presetray only manages its presets.
 - **New, duplicate and delete** presets. Deleted presets go to the desktop trash, so you can restore them.
 - **Preset editor**: rename a preset; add, remove, reorder and switch its effects on or off; adjust their settings with sliders and switches, using the ranges and defaults EasyEffects itself uses; edit the equalizer's band gains on a chart. "Apply and listen" lets you hear your changes while you edit.
 - **Autoload**: choose which preset EasyEffects loads for each playback or recording device.
+- **Recommended presets** for music, films, games and your microphone, tuned by Presetray. They are added on the first start if EasyEffects has none; otherwise Presetray asks once, and the Recommended screen adds them any time. Your own presets are never replaced.
 - **System tray icon** (on desktops with a tray, such as KDE Plasma) to switch presets, turn effects on or off and start at login.
 - Works from the keyboard (F1 shows help for the current screen).
 - English and Spanish interface.

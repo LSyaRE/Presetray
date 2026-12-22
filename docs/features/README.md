@@ -13,6 +13,7 @@ https://claude.ai/artifact/2Ep1P4EEiqfBx2G3F6qYri
 | 06 | [Preset editor](06-preset-editor.md) | Editor | Large | 02, 05 |
 | 07 | [Autoload per device](07-autoload.md) | Autoload | Medium | — |
 | 08 | [System tray menu](08-tray-menu.md) | Tray | Medium–large | 01 |
+| 09 | [Recommended presets](09-recommended-presets.md) | Recommended | Medium | 05 (file writing) |
 
 Suggested order: 01 → 02 → 04 → 05 → 03 → 06 → 07 → 08. The small ones first; the editor once
 reading and writing preset files is proven by 02, 04 and 05.

@@ -1,6 +1,7 @@
 # 09 · Recommended presets
 
-Screen: new "Recommended presets" screen, opened from the main screen's header next to Autoload.
+Screen: new "Recommended presets" screen, opened from a quiet button in the main screen's footer, next to
+Help (the header has no room for it at the 560 px minimum width).
 
 ## Goal
 
@@ -23,7 +24,7 @@ starting points were too subtle to notice).
 
 | Approach | Trade-off | Picked |
 |---|---|---|
-| JSON files in the repo (`presets/output/`, `presets/input/`), embedded with `#load_directory` | Change a preset by changing its file; no list to maintain in code; still one binary | **Yes** |
+| JSON files in the repo (`presets/output/`, `presets/input/`), embedded with `#load_directory` | Change a preset by changing its file; still one binary. The display order and descriptions live in `RECOMMENDED_LIST` (`recommended.odin`), and a test keeps it equal to `presets/` | **Yes** |
 | Build each preset in Odin code | Hundreds of lines of nested literals, hard to tune | No |
 | Install the JSON as separate files next to the binary | Breaks "a single native binary" (PRODUCT.md) and needs an install step | No |
 
