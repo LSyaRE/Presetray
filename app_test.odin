@@ -755,3 +755,51 @@ test_recommended_flag :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(file, "x")
 	testing.expect(t, mark_recommended_asked_in(file) != nil) // can't be a folder: the error comes back
 }
+
+@(test)
+test_recommended_start :: proc(t: ^testing.T) {
+	empty: [Kind][]string
+	install, ask := recommended_start(empty, false)
+	testing.expect(t, install == [Kind]bool{.Output = true, .Input = true} && !ask) // a first start with nothing: install, no question
+
+	some := #partial [Kind][]string{.Output = {"Bass"}}
+	install, ask = recommended_start(some, false)
+	testing.expect(t, install == [Kind]bool{.Output = false, .Input = true} && ask)
+
+	install, ask = recommended_start(some, true) // asked before: nothing, even for the empty kind
+	testing.expect(t, install == [Kind]bool{} && !ask)
+
+	all: [dynamic]string
+	defer delete(all)
+	for r in RECOMMENDED_LIST[.Output] do append(&all, r.name)
+	install, ask = recommended_start(#partial [Kind][]string{.Output = all[:]}, false)
+	testing.expect(t, install == [Kind]bool{.Output = false, .Input = true} && !ask) // nothing left to offer
+}
+
+@(test)
+test_recommended_screen :: proc(t: ^testing.T) {
+	app: App
+	app.kind = .Output
+	update(&app, Open_Recommended{})
+	testing.expect_value(t, app.screen, Screen.Recommended)
+	testing.expect_value(t, app.recommended_kind, Kind.Output)
+	update(&app, Switch_Recommended_Kind{.Input})
+	testing.expect_value(t, app.recommended_kind, Kind.Input)
+	update(&app, Close_Recommended{})
+	testing.expect_value(t, app.screen, Screen.Main)
+
+	app.screen = .Editor
+	update(&app, Open_Recommended{})
+	testing.expect_value(t, app.screen, Screen.Editor) // only from the main screen
+}
+
+@(test)
+test_recommended_dialog_blocks_main_actions :: proc(t: ^testing.T) {
+	app: App
+	app.presets[.Output] = {"Bass"}
+	app.ask_recommended = true
+	update(&app, Ask_Delete{})
+	testing.expect(t, !app.confirm_delete) // the question is answered first
+	update(&app, Ask_Name{.New})
+	testing.expect_value(t, app.name_dialog, Name_Dialog.None)
+}

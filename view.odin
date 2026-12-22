@@ -130,6 +130,8 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 	case .Autoload:
 		autoload_keys(app, ui, out)
 		return
+	case .Recommended:
+		return // Task 5
 	}
 	// Fill the field when the name dialog opens, before this frame's typing reaches it.
 	if app.name_dialog != ui.name_dialog {
@@ -270,6 +272,8 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	case .Autoload:
 		draw_autoload(app, ui, fonts, out)
 		return
+	case .Recommended:
+		return // Task 5
 	}
 	if app.kind != ui.kind {
 		ui.kind, ui.open, ui.scroll = app.kind, false, 0
@@ -853,6 +857,7 @@ draw_footer :: proc(app: App, fonts: Fonts, reserve: f32 = 0, hide_status := fal
 	case .Main:     hint = tr(.Keys_Hint)
 	case .Editor:   hint = tr(.Editor_Keys_Hint)
 	case .Autoload: hint = tr(.Autoload_Keys_Hint)
+	case .Recommended:
 	}
 	room := w - 2 * PAD - reserve
 	if app.status != "" && !hide_status {
@@ -914,6 +919,7 @@ draw_help :: proc(app: App, ui: ^Ui, fonts: Fonts) {
 	case .Main:     first = 0
 	case .Editor:   first = 1 if ui.settings_for < 0 else 2
 	case .Autoload: first = 3
+	case .Recommended:
 	}
 	if first < len(paras) do paras[0], paras[first] = paras[first], paras[0]
 	for para in paras do content_h += text_wrapped(fonts.small, para, {}, inner, TEXT, draw = false) + 8

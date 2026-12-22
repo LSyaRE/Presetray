@@ -44,12 +44,15 @@ App :: struct {
 	screen:         Screen,
 	editor:         Editor, // valid while screen == .Editor
 	autoload:       [dynamic]Autoload_Row, // for app.kind, while screen == .Autoload
+	ask_recommended:  bool, // the one-time "Add the recommended presets?" dialog is open
+	recommended_kind: Kind, // the Recommended screen's Output/Input tab
 }
 
 Screen :: enum {
 	Main,
 	Editor,
 	Autoload,
+	Recommended,
 }
 
 // One line of the autoload screen: a device's port and the preset EasyEffects loads for it.
@@ -143,6 +146,11 @@ Action :: union {
 	Close_Autoload,
 	Set_Rule,
 	Activate_Named,
+	Open_Recommended,
+	Close_Recommended,
+	Switch_Recommended_Kind,
+	Add_Recommended,
+	Answer_Recommended,
 }
 
 Switch_Kind :: struct {
@@ -213,6 +221,18 @@ Close_Editor :: struct {
 Cancel_Discard :: struct {}
 Open_Autoload :: struct {}
 Close_Autoload :: struct {}
+Open_Recommended :: struct {}
+Close_Recommended :: struct {}
+Switch_Recommended_Kind :: struct {
+	kind: Kind,
+}
+Add_Recommended :: struct {
+	kind: Kind,
+	name: string, // "": every recommended preset of kind that's missing
+}
+Answer_Recommended :: struct {
+	add: bool, // the one-time question: Add, or Not now
+}
 Activate_Named :: struct {
 	kind: Kind,
 	name: string, // load this preset (the tray's menu)
@@ -230,6 +250,7 @@ app_init :: proc(app: ^App, poller: ^Poller) {
 		for name in recovered[kind] do set_status(app, false, tr(.Listen_Recovered), name)
 	}
 	reload_presets(app)
+	start_recommended(app)
 	apply_engine(app, read_engine_state()) // once, so the first frame is already right
 	// EasyEffects may still play what was heard: load the put-back file again.
 	for kind in Kind do for name in recovered[kind] {
@@ -242,6 +263,12 @@ app_init :: proc(app: ^App, poller: ^Poller) {
 update :: proc(app: ^App, action: Action) {
 	defer load_selected_effects(app) // the selection or the files may have changed
 	if app.screen == .Editor do remember_change(app, action)
+	if app.ask_recommended {
+		// The question is answered before the main screen opens anything else.
+		#partial switch _ in action {
+		case Ask_Delete, Ask_Name, Open_Editor, Open_Autoload, Open_Recommended: return
+		}
+	}
 	switch a in action {
 	case Switch_Kind:
 		if a.kind == app.kind do return
@@ -451,6 +478,34 @@ update :: proc(app: ^App, action: Action) {
 	case Cancel_Discard:
 		app.editor.confirm_discard = false
 		app.editor.conflict = false
+	case Open_Recommended:
+		if app.screen != .Main do return
+		app.screen = .Recommended
+		app.recommended_kind = app.kind
+		app.status = ""
+	case Close_Recommended:
+		if app.screen == .Recommended do app.screen = .Main
+	case Switch_Recommended_Kind:
+		app.recommended_kind = a.kind
+	case Add_Recommended:
+		names := missing_recommended(a.kind, app.presets[a.kind]) if a.name == "" else []string{a.name}
+		report_added(app, add_recommended(a.kind, names, app.presets[a.kind]))
+	case Answer_Recommended:
+		if !app.ask_recommended do return
+		app.ask_recommended = false
+		if a.add {
+			total := 0
+			for kind in Kind {
+				n, err := add_recommended(kind, missing_recommended(kind, app.presets[kind]), app.presets[kind])
+				total += n
+				if err != nil {
+					report_added(app, total, err)
+					break
+				}
+			}
+			if total > 0 && app.status == "" do report_added(app, total, nil)
+		}
+		if err := mark_recommended_asked(); err != nil do set_status(app, true, tr(.Recommended_Flag_Error), os.error_string(err))
 	case Open_Autoload:
 		if app.screen != .Main do return
 		app.screen = .Autoload
@@ -519,6 +574,45 @@ LISTEN_FOLLOW_SECONDS :: 0.4
 // Whether the edit has changed since it was last written for listening: what plays is behind.
 listen_behind :: proc(e: Editor) -> bool {
 	return e.listened && e.changes != e.heard_changes
+}
+
+// The first start's part of the recommended presets: a kind with no presets gets them; with presets
+// already there, the question opens once. Never again after it was asked.
+recommended_start :: proc(presets: [Kind][]string, asked: bool) -> (install: [Kind]bool, ask: bool) {
+	if asked do return
+	for kind in Kind {
+		if len(presets[kind]) == 0 do install[kind] = true
+		else if len(missing_recommended(kind, presets[kind])) > 0 do ask = true
+	}
+	return
+}
+
+@(private = "file")
+start_recommended :: proc(app: ^App) {
+	asked := recommended_asked()
+	install, ask := recommended_start(app.presets, asked)
+	total := 0
+	for kind in Kind do if install[kind] {
+		n, err := add_recommended(kind, missing_recommended(kind, nil), nil)
+		total += n
+		if err != nil do set_status(app, true, tr(.Recommended_Add_Error), os.error_string(err))
+	}
+	if total > 0 {
+		reload_presets(app)
+		if !app.status_error do set_status(app, false, tr(.Recommended_Installed))
+	}
+	app.ask_recommended = ask
+	if !asked && !ask {
+		if err := mark_recommended_asked(); err != nil do set_status(app, true, tr(.Recommended_Flag_Error), os.error_string(err))
+	}
+}
+
+// After adding recommended presets: the new files show at once, and the status says how many.
+@(private = "file")
+report_added :: proc(app: ^App, added: int, err: os.Error) {
+	if added > 0 do reload_presets(app)
+	if err != nil do set_status(app, true, tr(.Recommended_Add_Error), os.error_string(err))
+	else do set_status(app, false, tr(.Recommended_Added), added)
 }
 
 set_status :: proc(app: ^App, is_error: bool, format: string, args: ..any) {

@@ -191,6 +191,10 @@ Msg :: enum {
 	About_Podcast_Voice,
 	About_Stream_Chat,
 	About_Noisy_Room,
+	Recommended_Installed,
+	Recommended_Added,
+	Recommended_Add_Error,
+	Recommended_Flag_Error,
 }
 
 // Enumerated array literals must list every Msg, so a missing translation fails to compile.
@@ -363,6 +367,10 @@ MESSAGES := [Lang][Msg]string {
 		.About_Podcast_Voice  = "Recording your voice, softer \"s\" sounds",
 		.About_Stream_Chat    = "Streaming and game voice chat",
 		.About_Noisy_Room     = "Strong noise removal for loud rooms",
+		.Recommended_Installed= "Added Presetray's recommended presets",
+		.Recommended_Added    = "Added %d presets",
+		.Recommended_Add_Error= "Couldn't add the presets: %v",
+		.Recommended_Flag_Error= "Couldn't save your answer: %v",
 	},
 	.Spanish = {
 		.Title                = "Preajustes",
@@ -532,6 +540,10 @@ MESSAGES := [Lang][Msg]string {
 		.About_Podcast_Voice  = "Grabar tu voz, eses más suaves",
 		.About_Stream_Chat    = "Streaming y chat de voz en juegos",
 		.About_Noisy_Room     = "Quita mucho ruido en cuartos ruidosos",
+		.Recommended_Installed= "Se añadieron los presets recomendados de Presetray",
+		.Recommended_Added    = "Se añadieron %d presets",
+		.Recommended_Add_Error= "No se pudieron añadir los presets: %v",
+		.Recommended_Flag_Error= "No se pudo guardar tu respuesta: %v",
 	},
 }
 
