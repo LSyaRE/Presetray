@@ -143,6 +143,8 @@ From the design critique of every screen (2026-12-21, score 26/40, "Acceptable")
 
 - [x] After review 10 (31/40): a click on an effect chip or the main equalizer curve opens the editor on that effect's settings; New preset goes straight to the editor with Add effect open; switching Split channels in the dialog says the bands keep their linking until saved and reopened; Ctrl+B shows beside the effects switch and Ctrl+Enter in the settings hint. "Keep" stays, by the user's choice.
 
+- [x] After review 11 (29/40): "Save as a copy" after Apply and listen no longer puts the opening version back over the outside change it keeps; Keep says the change is only in this edit and Ctrl+S writes it; a hand cursor and a Help sentence show the effect chips and curve open settings; "Reload from disk" is red, as it loses the edit; a New preset closed still empty goes to the trash; the main curve marks bands past ±12 dB; the Ctrl+B hint has readable contrast.
+
 ## Still open
 
 - A three-button conflict dialog (Back to editing / Reload / Save as a copy).

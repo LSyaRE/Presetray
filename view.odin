@@ -253,6 +253,7 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 }
 
 draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
+	rl.SetMouseCursor(.DEFAULT) // a clickable chip or chart sets the hand below
 	help_blocking = ui.help_open
 	defer if ui.help_open {
 		help_blocking = false
@@ -362,13 +363,14 @@ ctrl_down :: proc() -> bool {
 // The two buttons at a dialog's bottom right: Cancel and the action. With `keyboard`, the one that
 // dialog_keys would press gets a focus ring.
 // With `safe_is_ok`, the action is the safe choice, so focus starts there instead of on Cancel.
-dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false, cancel_label := "", keyboard := false, safe_is_ok := false) -> (cancel, ok: bool) {
+// cancel_danger: the left button is the one that loses work (the conflict dialog's "Reload from disk").
+dialog_buttons :: proc(box: rl.Rectangle, fonts: Fonts, action: string, enabled := true, danger := false, cancel_label := "", keyboard := false, safe_is_ok := false, cancel_danger := false) -> (cancel, ok: bool) {
 	cancel_text := cancel_label if cancel_label != "" else tr(.Cancel)
 	bw := max(150, measure(fonts.body, action) + 40)
 	cw := max(110, measure(fonts.body, cancel_text) + 40)
 	ok_r := rl.Rectangle{box.x + box.width - 24 - bw, box.y + box.height - 24 - 36, bw, 36}
 	cancel_r := rl.Rectangle{ok_r.x - 8 - cw, ok_r.y, cw, 36}
-	cancel = button(fonts.body, cancel_r, cancel_text)
+	cancel = button(fonts.body, cancel_r, cancel_text, danger = cancel_danger)
 	ok = button(fonts.body, ok_r, action, enabled = enabled, primary = !danger, danger = danger)
 	if keyboard do focus_ring(dialog_ok_focused != safe_is_ok ? ok_r : cancel_r)
 	return
@@ -545,7 +547,7 @@ draw_header :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	if has_focus(ui, .Effects) do focus_ring(r)
 	// Its key, like the buttons show theirs, when the header has room beside the title.
 	key_x := r.x - 12 - measure(fonts.small, "Ctrl+B")
-	if key_x > PAD + measure(fonts.title, tr(.Title)) + 24 do text(fonts.small, "Ctrl+B", {key_x, PAD + 7}, LINE)
+	if key_x > PAD + measure(fonts.title, tr(.Title)) + 24 do text(fonts.small, "Ctrl+B", {key_x, PAD + 7}, MUTED)
 	if toggle(fonts.small, r, label, app.effects_on, enabled = app.running && app.job == nil) {
 		append(out, Set_Effects{!app.effects_on})
 	}
@@ -644,6 +646,7 @@ draw_preset_curve :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions, y: f32)
 		chart := rl.Rectangle{PAD, y + label_h, select_rect().width, height}
 		if !ui.open && rl.CheckCollisionPointRec(mouse(), chart) {
 			rl.DrawRectangleRoundedLinesEx(chart, 6 / chart.height, 6, 1, MUTED)
+			rl.SetMouseCursor(.POINTING_HAND)
 			if rl.IsMouseButtonReleased(.LEFT) do for e in entry.list do if e.id == "equalizer" {
 				append(out, Open_Editor{effect = e.key})
 				break
@@ -659,7 +662,13 @@ draw_preset_curve :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions, y: f32)
 	color := entry.eq_on ? MUTED : LINE // a switched-off equalizer isn't heard: dimmer
 	for b, n in entry.eq {
 		bh := half * f32(clamp(b.gain, -VIEW_DB, VIEW_DB) / VIEW_DB)
-		rl.DrawRectangleRec({r.x + 6 + f32(n) * col + col * 0.2, bh >= 0 ? mid - bh : mid, max(col * 0.6, 2), max(abs(bh), 2)}, color)
+		bar := rl.Rectangle{r.x + 6 + f32(n) * col + col * 0.2, bh >= 0 ? mid - bh : mid, max(col * 0.6, 2), max(abs(bh), 2)}
+		rl.DrawRectangleRec(bar, color)
+		if abs(b.gain) > VIEW_DB { // past the view: an amber tick at the edge, as in the editor's chart
+			cx := bar.x + bar.width / 2
+			if b.gain > 0 do rl.DrawTriangle({cx, r.y + 1}, {cx - 4, r.y + 6}, {cx + 4, r.y + 6}, CLIP_COLOR)
+			else do rl.DrawTriangle({cx, r.y + r.height - 1}, {cx + 4, r.y + r.height - 6}, {cx - 4, r.y + r.height - 6}, CLIP_COLOR)
+		}
 	}
 	low, high := format_frequency(entry.eq[0].frequency), format_frequency(entry.eq[len(entry.eq) - 1].frequency)
 	text(fonts.small, low, {r.x, r.y + r.height + 4}, MUTED)
@@ -712,6 +721,7 @@ draw_effects :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) -> f32 {
 		r := rl.Rectangle{x, y, w, CHIP_H}
 		if !ui.open && len(effect_params(e.id)) > 0 && rl.CheckCollisionPointRec(mouse(), r) {
 			rl.DrawRectangleRoundedLinesEx(r, 4 / CHIP_H, 4, 1, MUTED) // clickable: outlined on hover
+			rl.SetMouseCursor(.POINTING_HAND)
 			if rl.IsMouseButtonReleased(.LEFT) do append(out, Open_Editor{effect = e.key})
 		}
 		x += w

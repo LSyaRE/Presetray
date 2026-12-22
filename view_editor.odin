@@ -199,7 +199,7 @@ draw_editor :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 		box := dialog_box(f32(fonts.body.baseSize) + 14 + text_wrapped(fonts.small, body, {}, inner, MUTED, draw = false))
 		text(fonts.body, title, {box.x + 24, box.y + 24}, TEXT)
 		text_wrapped(fonts.small, body, {box.x + 24, box.y + 24 + f32(fonts.body.baseSize) + 14}, inner, MUTED)
-		reload, save_copy := dialog_buttons(box, fonts, tr(.Save_As_Copy), cancel_label = tr(.Reload_Discard), keyboard = true, safe_is_ok = true)
+		reload, save_copy := dialog_buttons(box, fonts, tr(.Save_As_Copy), cancel_label = tr(.Reload_Discard), keyboard = true, safe_is_ok = true, cancel_danger = true)
 		if reload do append(out, Reload_Editor{})
 		if save_copy do append(out, Save_Copy{})
 	}
@@ -368,7 +368,9 @@ settings_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			switch ui.settings_button {
 			case 1: append(out, Reset_Effect{effect.key})
 			case 2: close_settings(ui, out, cancel = true)
-			case 3: close_settings(ui, out, cancel = false)
+			case 3:
+				close_settings(ui, out, cancel = false)
+				append(out, Keep_Settings{})
 			case 4: if can_listen(app) do append(out, Save_Editor{listen = true})
 			}
 		}
@@ -602,6 +604,7 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	if button(fonts.body, close_r, tr(.Settings_Done), focused = ui.settings_button == 3) {
 		commit_param_edit(app, ui, out)
 		close_settings(ui, out, cancel = false)
+		append(out, Keep_Settings{})
 	}
 	cancel_w := max(84, measure(fonts.body, tr(.Cancel)) + 28)
 	if button(fonts.body, {close_r.x - 8 - cancel_w, by, cancel_w, 36}, tr(.Cancel), focused = ui.settings_button == 2) {
@@ -654,7 +657,6 @@ eq_editable_bands :: proc(e: Editor, effect: Effect) -> int {
 @(private = "file")
 draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_key: string, editable: bool, out: ^Actions) -> (picked: int, ok: bool) {
 	VIEW_DB :: 12 // the bars show ±12 dB, where real presets live; rows and typing reach ±36
-	CLIP :: rl.Color{224, 176, 96, 255} // a band past the view: not white, which is the focus
 	count := eq_band_count(app.editor, effect_key)
 	bands := eq_band_params(count)
 	focused_chart := ui.settings_button == EQ_CHART
@@ -695,8 +697,8 @@ draw_eq_curve :: proc(app: App, ui: ^Ui, fonts: Fonts, r: rl.Rectangle, effect_k
 			// A small arrow at the edge: this band goes further than the view.
 			cx, tip := bar.x + bar.width / 2, gain > 0 ? area.y - 4 : area.y + area.height + 4
 			base := gain > 0 ? area.y + 2 : area.y + area.height - 2
-			if gain > 0 do rl.DrawTriangle({cx, tip}, {cx - 4, base}, {cx + 4, base}, CLIP)
-			else do rl.DrawTriangle({cx, tip}, {cx + 4, base}, {cx - 4, base}, CLIP)
+			if gain > 0 do rl.DrawTriangle({cx, tip}, {cx - 4, base}, {cx + 4, base}, CLIP_COLOR)
+			else do rl.DrawTriangle({cx, tip}, {cx + 4, base}, {cx - 4, base}, CLIP_COLOR)
 		}
 	}
 

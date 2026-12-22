@@ -74,6 +74,7 @@ Editor :: struct {
 	backup:          []byte, // owned; the file as opened, to undo "Apply and listen" on Cancel
 	open_effect:     string, // owned; the effect whose settings the view opens on arrival ("" for none)
 	open_picker:     bool, // a new, empty preset: the view opens "Add effect" on arrival
+	created:         bool, // made by New just now: closed still empty, it goes to the trash
 	listened:        bool, // "Apply and listen" wrote the file and loaded it
 	changes:         int, // counts every change, so "what's playing" can tell it is behind
 	heard_changes:   int, // `changes` when the file was last written for listening
@@ -104,6 +105,7 @@ Preset_Effects :: struct {
 
 // What the user asked for this frame. The view and the keyboard produce these; update applies them.
 Action :: union {
+	Keep_Settings,
 	Switch_Kind,
 	Select,
 	Refresh,
@@ -189,6 +191,8 @@ Mark_Settings :: struct {} // the settings dialog opened: Cancel_Settings goes b
 Cancel_Settings :: struct {} // takes back every change since Mark_Settings
 Save_Copy :: struct {} // after a conflict: the edit goes to a new preset, the changed file stays as it is
 Reload_Editor :: struct {} // after a conflict: drop the edit and open the file as it is now
+Keep_Settings :: struct {} // the settings dialog closed with Keep
+
 Show_Note :: struct {
 	text:  string, // a message from the view, such as why a typed value wasn't taken
 	error: bool,
@@ -310,7 +314,7 @@ update :: proc(app: ^App, action: Action) {
 		// A new preset is empty: go straight on to adding its effects.
 		if new && app.selected < len(app.presets[app.kind]) && app.presets[app.kind][app.selected] == name {
 			update(app, Open_Editor{})
-			if app.screen == .Editor do app.editor.open_picker = true
+			if app.screen == .Editor do app.editor.open_picker, app.editor.created = true, true
 		}
 	case Open_Editor:
 		presets := app.presets[app.kind]
@@ -368,6 +372,9 @@ update :: proc(app: ^App, action: Action) {
 		e.last_change = ""
 		e.settings_mark = len(e.history)
 		app.status = "" // a message about the editor would read as one about this effect
+	case Keep_Settings:
+		// Closing the dialog keeps its changes in this edit only: say what writes them.
+		if app.screen == .Editor && len(app.editor.history) > app.editor.settings_mark do set_status(app, false, tr(.Kept_Note))
 	case Cancel_Settings:
 		e := &app.editor
 		if app.screen != .Editor do return
@@ -388,7 +395,9 @@ update :: proc(app: ^App, action: Action) {
 			return
 		}
 		kind := e.kind
-		if e.listened do undo_listen(app)
+		// The file on disk now holds the outside change the copy was made to keep: don't put the
+		// opening version back over it, only stop listening.
+		if e.listened do undo_listen(app, restore = false)
 		close_editor(app)
 		app.kind = kind
 		reload_presets(app)
@@ -425,6 +434,16 @@ update :: proc(app: ^App, action: Action) {
 			return
 		}
 		if app.editor.listened do undo_listen(app)
+		// New, then nothing added: no empty preset left behind.
+		if e := app.editor; e.created && len(e.original) == 0 {
+			kind, name := e.kind, strings.clone(e.name, context.temp_allocator)
+			close_editor(app)
+			if trash_preset(kind, name) {
+				reload_presets(app)
+				set_status(app, false, tr(.Empty_Removed), name)
+			}
+			return
+		}
 		close_editor(app)
 	case Cancel_Discard:
 		app.editor.confirm_discard = false
@@ -868,9 +887,9 @@ listen_editor :: proc(app: ^App) {
 // Cancel after "Apply and listen": the file goes back to how it was opened and EasyEffects loads
 // again what it had before.
 @(private = "file")
-undo_listen :: proc(app: ^App) {
+undo_listen :: proc(app: ^App, restore := true) {
 	e := &app.editor
-	if err := restore_preset_file(e.kind, e.name, e.backup); err != nil {
+	if err := restore_preset_file(e.kind, e.name, e.backup) if restore else nil; err != nil {
 		set_status(app, true, tr(.Restore_Failed), e.name, os.error_string(err))
 		return
 	}

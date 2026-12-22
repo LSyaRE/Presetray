@@ -16,6 +16,7 @@ LINE          :: rl.Color{96, 103, 118, 255} // control borders, 3.1:1 on BG
 DIVIDER       :: rl.Color{48, 53, 64, 255} // decorative rule, no contrast need
 TEXT          :: rl.Color{230, 232, 238, 255}
 MUTED         :: rl.Color{154, 161, 173, 255}
+CLIP_COLOR    :: rl.Color{224, 176, 96, 255} // an equalizer band past the chart's view: not white, which is the focus
 ACCENT        :: rl.Color{92, 200, 168, 255} // what is live: loaded in EasyEffects, switched on; and the primary action
 ERROR         :: rl.Color{240, 122, 106, 255}
 
