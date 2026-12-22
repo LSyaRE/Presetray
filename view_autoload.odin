@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LSyaRE
+
 package main
 
 // The autoload screen: for each device port, the preset EasyEffects loads when it plays through it.

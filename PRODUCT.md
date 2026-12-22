@@ -51,3 +51,7 @@ No screenshots, users or testimonials yet. Don't invent any.
 1. Simpler than EasyEffects: managing presets has to be faster than opening the original app.
 2. The user's data is sacred: preset files must never be corrupted or lost.
 3. EasyEffects is the source of truth: use its file format and folders, with no parallel format of our own.
+
+## License
+
+Copyright (C) 2026 LSyaRE. effects_arch is free software, released under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text. The program comes with no warranty.

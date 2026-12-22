@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LSyaRE
+
 package main
 
 // Drawing toolkit: colours, fonts and the small immediate-mode widgets the view is built from.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LSyaRE
+
 package main
 
 // Layers, each in its own file; data flows one way through the frame:

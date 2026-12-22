@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LSyaRE
+
 package main
 
 // The few libdbus-1 calls the tray needs. libdbus is on every desktop Linux; see

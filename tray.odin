@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LSyaRE
+
 package main
 
 // Adapter to the desktop panel: an icon in the system tray with a menu to switch presets, switch the
