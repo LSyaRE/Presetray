@@ -72,6 +72,8 @@ Editor :: struct {
 	last_change:     string, // owned; what the last snapshot was for, so a slider drag is one step
 	settings_mark:   int, // len(history) when the settings dialog opened
 	backup:          []byte, // owned; the file as opened, to undo "Apply and listen" on Cancel
+	open_effect:     string, // owned; the effect whose settings the view opens on arrival ("" for none)
+	open_picker:     bool, // a new, empty preset: the view opens "Add effect" on arrival
 	listened:        bool, // "Apply and listen" wrote the file and loaded it
 	changes:         int, // counts every change, so "what's playing" can tell it is behind
 	heard_changes:   int, // `changes` when the file was last written for listening
@@ -161,7 +163,9 @@ Cancel_Name :: struct {}
 Create_Preset :: struct {
 	name: string, // as typed; trimmed and checked here
 }
-Open_Editor :: struct {} // edit the selected preset
+Open_Editor :: struct {
+	effect: string, // optional: open straight into this effect's settings (a click on its chip or curve)
+}
 Set_Editor_Name :: struct {
 	name: string,
 }
@@ -294,6 +298,7 @@ update :: proc(app: ^App, action: Action) {
 		err: os.Error
 		if app.name_dialog == .New do err = new_preset(app.kind, name)
 		else do err = duplicate_preset(app.kind, app.presets[app.kind][app.selected], name)
+		new := app.name_dialog == .New
 		app.name_dialog = .None
 		if err != nil {
 			set_status(app, true, tr(.Create_Failed), name, os.error_string(err))
@@ -302,6 +307,11 @@ update :: proc(app: ^App, action: Action) {
 		set_status(app, false, tr(.Created), name)
 		reload_presets(app)
 		if i := index_of(app.presets[app.kind], name); i >= 0 do app.selected = i
+		// A new preset is empty: go straight on to adding its effects.
+		if new && app.selected < len(app.presets[app.kind]) && app.presets[app.kind][app.selected] == name {
+			update(app, Open_Editor{})
+			if app.screen == .Editor do app.editor.open_picker = true
+		}
 	case Open_Editor:
 		presets := app.presets[app.kind]
 		if len(presets) == 0 || app.screen == .Editor do return
@@ -321,6 +331,7 @@ update :: proc(app: ^App, action: Action) {
 		app.editor = {kind = app.kind, name = strings.clone(name), new_name = strings.clone(name), original = effects, mtime = mtime, values = values, backup = backup}
 		for e in effects do append(&app.editor.effects, Effect{strings.clone(e.key), "", e.enabled})
 		for &e in app.editor.effects do e.id, _, _ = strings.partition(e.key, "#")
+		app.editor.open_effect = strings.clone(a.effect)
 		app.screen = .Editor
 		app.status = ""
 	case Set_Editor_Name:
@@ -751,6 +762,7 @@ editor_dirty :: proc(e: Editor) -> bool {
 @(private = "file")
 close_editor :: proc(app: ^App) {
 	e := &app.editor
+	delete(e.open_effect)
 	delete(e.name)
 	delete(e.new_name)
 	for effect in e.effects do delete(effect.key)

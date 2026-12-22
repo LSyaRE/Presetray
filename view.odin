@@ -108,6 +108,14 @@ read_keys :: proc(app: App, ui: ^Ui, out: ^Actions) {
 			ui.settings_for = -1
 			ui.editor_scroll = 0
 			ui.editor_in_list, ui.effect_focus = false, 0
+			if app.editor.open_picker {
+				ui.picker_open = true
+				ui.picker_scroll, ui.picker_focus = 0, 0
+			}
+			for e, i in app.editor.effects do if e.key == app.editor.open_effect && len(editor_params(app.editor, e.key)) > 0 {
+				open_settings(ui, i, out)
+				break
+			}
 		}
 		ui.rule_picker, ui.autoload_scroll, ui.rules_scroll, ui.rule_focus = -1, 0, 0, 0
 	}
@@ -279,12 +287,12 @@ draw :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	} else {
 		draw_select(app, ui, fonts)
 		draw_primary(app, ui^, fonts, out)
-		y := draw_effects(app, fonts)
+		y := draw_effects(app, ui^, fonts, out)
 		draw_side_buttons(app, ui^, fonts, out)
 		y = draw_active_line(app, fonts, y)
 		if len(app.most_used[app.kind]) > 0 do y += CHIP_H + 20
 		draw_most_used(app, ui^, fonts, out, y - CHIP_H - 20)
-		draw_preset_curve(app, fonts, y)
+		draw_preset_curve(app, ui^, fonts, out, y)
 		if ui.open do draw_dropdown(app, ui, fonts, out) // last, so it covers the line above
 	}
 	// Language is set once and rarely touched again, and Help is there when needed: quiet footer buttons.
@@ -535,6 +543,9 @@ draw_header :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 	toggle_w := TOGGLE_W + 10 + max(measure(fonts.small, tr(.Effects_On)), measure(fonts.small, tr(.Effects_Off)))
 	r := rl.Rectangle{dot_x - 24 - toggle_w, PAD + 3, toggle_w, 24}
 	if has_focus(ui, .Effects) do focus_ring(r)
+	// Its key, like the buttons show theirs, when the header has room beside the title.
+	key_x := r.x - 12 - measure(fonts.small, "Ctrl+B")
+	if key_x > PAD + measure(fonts.title, tr(.Title)) + 24 do text(fonts.small, "Ctrl+B", {key_x, PAD + 7}, LINE)
 	if toggle(fonts.small, r, label, app.effects_on, enabled = app.running && app.job == nil) {
 		append(out, Set_Effects{!app.effects_on})
 	}
@@ -617,7 +628,7 @@ draw_primary :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) {
 // The selected preset's equalizer as bars around 0 dB (±12 in view), read-only: presets differ by how
 // they sound, and this shows it at a glance. Fills the room left above the footer; nothing without an
 // equalizer or without room.
-draw_preset_curve :: proc(app: App, fonts: Fonts, y: f32) {
+draw_preset_curve :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions, y: f32) {
 	VIEW_DB :: 12
 	presets := app.presets[app.kind]
 	if len(presets) == 0 do return
@@ -628,6 +639,17 @@ draw_preset_curve :: proc(app: App, fonts: Fonts, y: f32) {
 	height := min(bottom - y - label_h, 110)
 	if height < 48 do return
 	title := fmt.tprintf("%s · ±12 dB", tr(.Equalizer_Curve) if entry.eq_on else tr(.Equalizer_Curve_Off)) // the scale of the bars
+	defer {
+		// A click opens the editor on this equalizer's bands.
+		chart := rl.Rectangle{PAD, y + label_h, select_rect().width, height}
+		if !ui.open && rl.CheckCollisionPointRec(mouse(), chart) {
+			rl.DrawRectangleRoundedLinesEx(chart, 6 / chart.height, 6, 1, MUTED)
+			if rl.IsMouseButtonReleased(.LEFT) do for e in entry.list do if e.id == "equalizer" {
+				append(out, Open_Editor{effect = e.key})
+				break
+			}
+		}
+	}
 	text(fonts.small, title, {PAD, y}, MUTED)
 	r := rl.Rectangle{PAD, y + label_h, select_rect().width, height}
 	rl.DrawRectangleRounded(r, 6 / r.height, 6, FIELD)
@@ -644,7 +666,8 @@ draw_preset_curve :: proc(app: App, fonts: Fonts, y: f32) {
 	text(fonts.small, high, {r.x + r.width - measure(fonts.small, high), r.y + r.height + 4}, MUTED)
 }
 
-draw_effects :: proc(app: App, fonts: Fonts) -> f32 {
+// The effect chain; a click on an effect (one with settings) opens the editor on its settings.
+draw_effects :: proc(app: App, ui: Ui, fonts: Fonts, out: ^Actions) -> f32 {
 	y := f32(EFFECTS_Y)
 	x, right := f32(PAD), PAD + select_rect().width // the select's width, so the open dropdown covers it
 	text(fonts.small, tr(.Effects_Label), {x, y + (CHIP_H - f32(fonts.small.baseSize)) / 2}, MUTED)
@@ -685,7 +708,13 @@ draw_effects :: proc(app: App, fonts: Fonts) -> f32 {
 			chain_arrow({x + 4, y + CHIP_H / 2})
 			x += CHAIN_GAP
 		}
-		x += chip(fonts.small, label, {x, y}, muted = !e.enabled, struck = !e.enabled)
+		w = chip(fonts.small, label, {x, y}, muted = !e.enabled, struck = !e.enabled)
+		r := rl.Rectangle{x, y, w, CHIP_H}
+		if !ui.open && len(effect_params(e.id)) > 0 && rl.CheckCollisionPointRec(mouse(), r) {
+			rl.DrawRectangleRoundedLinesEx(r, 4 / CHIP_H, 4, 1, MUTED) // clickable: outlined on hover
+			if rl.IsMouseButtonReleased(.LEFT) do append(out, Open_Editor{effect = e.key})
+		}
+		x += w
 	}
 	return y + CHIP_H + 16
 }

@@ -285,7 +285,6 @@ draw_effect_list :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 }
 
 // Opens effect i's settings; the model notes where the history stands, so Cancel can go back to it.
-@(private = "file")
 open_settings :: proc(ui: ^Ui, i: int, out: ^Actions) {
 	ui.settings_for, ui.settings_button = i, EQ_CHART // the chart, on an equalizer; settings_keys falls back to the rows
 	ui.settings_scroll = 0
@@ -453,6 +452,11 @@ draw_settings_dialog :: proc(app: App, ui: ^Ui, fonts: Fonts, out: ^Actions) {
 	hidden := tr(.Hidden_Settings)
 	if is_eq do hidden = tr(bands > 0 ? .Hidden_Eq_Settings : .Eq_Split_Note)
 	for id in EFFECTS_WITH_HIDDEN do if id == effect.id do about = fmt.tprintf("%s %s", about, hidden)
+	// Split channels switched here: the bands keep the file's linking until it is saved and reopened.
+	if is_eq {
+		split, _ := param_info("equalizer", "split-channels")
+		if (param_value(app.editor, effect.key, split) != 0) != (bands == 0) do about = fmt.tprintf("%s %s", about, tr(.Eq_Split_Pending))
+	}
 	// A taller chart when the window has room: it is the equalizer's main control.
 	curve_h: f32 = h >= 600 ? 110 : 72
 	chart_h: f32 = is_eq ? curve_h + f32(fonts.small.baseSize) + 12 : 0
