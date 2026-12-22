@@ -6,6 +6,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -682,4 +683,75 @@ test_migrate_config_dir :: proc(t: ^testing.T) {
 	migrate_config_dir(config) // presetray already there: left alone
 	data, _ = os.read_entire_file(path(config, "/presetray/language"), context.temp_allocator)
 	testing.expect_value(t, string(data), "es")
+}
+
+@(test)
+test_recommended_list_matches_files :: proc(t: ^testing.T) {
+	for kind in Kind {
+		files := make(map[string]bool, context.temp_allocator)
+		for f in RECOMMENDED_FILES[kind] {
+			files[f.name] = true
+			root, err := json.parse(f.data, allocator = context.temp_allocator)
+			testing.expectf(t, err == nil, "%s doesn't parse", f.name)
+			obj, ok := root.(json.Object)
+			testing.expect(t, ok && len(obj) == 1 && KIND_NAME[kind] in obj, f.name)
+		}
+		testing.expect_value(t, len(RECOMMENDED_LIST[kind]), len(files))
+		for r in RECOMMENDED_LIST[kind] {
+			testing.expectf(t, strings.concatenate({r.name, ".json"}, context.temp_allocator) in files, "no file for %s", r.name)
+		}
+	}
+}
+
+@(test)
+test_add_recommended :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	root, err := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	defer os.remove_all(root)
+	dir := strings.concatenate({root, "/output"}, context.temp_allocator) // not made yet, as before EasyEffects' first run
+
+	// Neutral.json appears on disk though it isn't in the list the app knows: a write never replaces it.
+	testing.expect_value(t, write_new_file(dir, "Neutral", transmute([]byte)string("mine")), nil)
+	added, add_err := add_recommended_to(dir, .Output, {"Neutral", "Warm", "Bass Boost"}, {"WARM"})
+	testing.expect_value(t, add_err, nil)
+	testing.expect_value(t, added, 1)
+	want, _ := recommended_data(.Output, "Bass Boost")
+	got, _ := os.read_entire_file(strings.concatenate({dir, "/Bass Boost.json"}, context.temp_allocator), context.temp_allocator)
+	testing.expect(t, slice.equal(got, want)) // byte for byte
+	mine, _ := os.read_entire_file(strings.concatenate({dir, "/Neutral.json"}, context.temp_allocator), context.temp_allocator)
+	testing.expect_value(t, string(mine), "mine")
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/Warm.json"}, context.temp_allocator))) // "WARM" exists, case ignored
+}
+
+@(test)
+test_add_recommended_unwritable :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	root, _ := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
+	defer os.remove_all(root)
+	file := strings.concatenate({root, "/not-a-folder"}, context.temp_allocator)
+	_ = os.write_entire_file(file, "x")
+	added, err := add_recommended_to(file, .Output, {"Warm"}, nil)
+	testing.expect(t, err != nil)
+	testing.expect_value(t, added, 0)
+}
+
+@(test)
+test_missing_recommended :: proc(t: ^testing.T) {
+	missing := missing_recommended(.Input, {"clear call", "Other"})
+	testing.expect(t, slice.equal(missing, []string{"Podcast Voice", "Stream Chat", "Noisy Room"}))
+}
+
+@(test)
+test_recommended_flag :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	root, _ := os.make_directory_temp(base, "presetray_test_*", context.temp_allocator)
+	defer os.remove_all(root)
+	dir := strings.concatenate({root, "/presetray"}, context.temp_allocator)
+	testing.expect(t, !recommended_asked_in(dir))
+	testing.expect_value(t, mark_recommended_asked_in(dir), nil)
+	testing.expect(t, recommended_asked_in(dir))
+	file := strings.concatenate({root, "/a-file"}, context.temp_allocator)
+	_ = os.write_entire_file(file, "x")
+	testing.expect(t, mark_recommended_asked_in(file) != nil) // can't be a folder: the error comes back
 }
